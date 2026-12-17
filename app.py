@@ -4,7 +4,8 @@ see their real monthly take-home, apply life events and score every offer.
 Run:  streamlit run app.py
 """
 import io
-from datetime import date
+import threading
+from datetime import date, datetime
 
 import altair as alt
 import pandas as pd
@@ -104,13 +105,39 @@ def offer_inputs(prefix, defaults):
 SAMPLE = dict(B=6_75_000, H=2_70_000, V=1_50_000, J=1_50_000, R=50_000, T=1_00_000, E=0)
 
 # ---------- header ----------
+
+
+@st.cache_resource
+def class_board():
+    """Shared by every student session on this app, kept in server memory only (empties when the app restarts)."""
+    return {"lock": threading.RLock(), "rooms": {}}
+
+
+BOARD = class_board()
+
+
+def room_data(code):
+    with BOARD["lock"]:
+        return BOARD["rooms"].setdefault(code, {"offers": {}, "scores": {}, "xp": {}, "subs": {}, "created": datetime.now()})
+
+
+with st.sidebar:
+    st.markdown("**Class room**")
+    room = st.text_input("Room code (from your instructor)", key="room", placeholder="e.g. HR-A").strip().upper()
+    group = st.text_input("Group name or number", key="r_group", placeholder="e.g. Group 7").strip()
+    if room:
+        st.caption(f"Connected to room {room}" + (f" as {group}" if group else " · add your group name to submit scores"))
+    else:
+        st.caption("Enter the room code to publish offers, load offers and see the class leaderboard.")
+    st.divider()
+
 st.title("Day One Offer · role play lab")
 st.markdown(f'<div class="credit">{CREDIT}</div>', unsafe_allow_html=True)
 st.write("Vettri Consumer Tech is hiring 12 HR Management Trainees with an ₹18 lakh headline CTC. "
          "Committees design the offer. Joinees find out what it puts in the bank, and decide which offer wins.")
 st.markdown('<div class="strip">Comp and Ben asks what the offer costs. Personal Finance asks what it pays.</div>', unsafe_allow_html=True)
 
-tab_c, tab_j, tab_b, tab_s, tab_r, tab_m, tab_t = st.tabs(["Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Reflect and submit", "My first salary", "Terms"])
+tab_c, tab_j, tab_b, tab_s, tab_r, tab_m, tab_t, tab_i = st.tabs(["Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Reflect and submit", "My first salary", "Terms", "Instructor"])
 
 # ---------- committee ----------
 with tab_c:
@@ -142,7 +169,10 @@ with tab_c:
         k3.metric("Extra tax when bonuses arrive", inr(bt))
         buckets = pd.DataFrame({"Bucket": ["Fixed", "Variable", "One-time", "Long-term"],
                                 "₹ lakh": [p["F"] / 1e5, p["V"] / 1e5, (p["J"] + p["R"]) / 1e5, (p["T"] + p["E"]) / 1e5]})
-        st.bar_chart(buckets, x="Bucket", y="₹ lakh", color=NAVY, horizontal=True, height=200)
+        st.altair_chart(alt.Chart(buckets).mark_bar(cornerRadiusEnd=3).encode(
+            y=alt.Y("Bucket:N", sort=["Fixed", "Variable", "One-time", "Long-term"], title=None), x=alt.X("₹ lakh:Q"),
+            color=alt.Color("Bucket:N", scale=alt.Scale(domain=["Fixed", "Variable", "One-time", "Long-term"], range=[NAVY, ORANGE, TEAL, BROWN]), legend=None),
+            tooltip=["Bucket", alt.Tooltip("₹ lakh:Q", format=".2f")]).properties(height=170), width="stretch")
         st.subheader("Offer letter for the board")
         if bad:
             st.error("Fix the rules first: the Payroll Head must stop this offer.")
@@ -156,7 +186,12 @@ with tab_c:
                       ("ESOP grant value", p["E"]), ("= HEADLINE CTC", p["head"])]
             st.dataframe(pd.DataFrame({"Component": [a for a, _ in letter], "Annual ₹": [inr(b) for _, b in letter]}),
                          hide_index=True, width="stretch")
-            st.caption("Write this on the board. Joinees copy each line into their own offer letter.")
+            st.caption("Write this on the board too. Joinees load it from the room, then check each line.")
+            if st.button(f"Publish Committee {cno}'s offer to room {room or '…'}", type="primary", disabled=not room, key="pub"):
+                rd = room_data(room)
+                with BOARD["lock"]:
+                    rd["offers"][cno] = {k: p[k] for k in ("B", "H", "pf", "V", "J", "C", "R", "T", "E", "S", "F", "inh")} | {"time": datetime.now()}
+                st.success(f"Published. Joinees can now load Committee {cno}'s offer.")
         st.subheader("One-minute offer call")
         claw = f", repayable in full if you leave within {p['C']} months" if p["C"] else ""
         lines = [f"Committee {cno}: \"Congratulations. Your headline CTC is ₹18 lakh. Here is what that means.",
@@ -202,7 +237,21 @@ with tab_j:
         a, b = st.columns(2)
         guess = a.number_input("Step 1 · Your guess: monthly money in the bank (₹)", 0, 10_00_000, 0, 1000, key="j_guess")
         b.selectbox("Your committee", [1, 2, 3, 4, 5], key="j_no")
-        st.markdown("**Step 2 · Your offer letter (annual ₹, copy from the board)**")
+        st.markdown("**Step 2 · Your offer letter (annual ₹)**")
+
+        def load_offer():
+            o = room_data(room)["offers"].get(st.session_state.j_no) if room else None
+            if not o:
+                st.session_state["load_msg"] = f"Committee {st.session_state.j_no} hasn't published an offer in this room yet."
+                return
+            for k in ("B", "H", "V", "J", "R", "T", "E"):
+                st.session_state["j_" + k] = int(o[k])
+            st.session_state.j_pf, st.session_state.j_C, st.session_state.j_S = o["pf"], o["C"], int(round(o["S"]))
+            st.session_state["load_msg"] = f"Loaded Committee {st.session_state.j_no}'s offer. Read every line: this is what you're signing."
+
+        st.button("Load my committee's offer from the room", on_click=load_offer, disabled=not room, key="j_load")
+        if st.session_state.get("load_msg"):
+            st.caption(st.session_state.pop("load_msg"))
         jo, c2 = offer_inputs("j_", SAMPLE)
         bal = build(jo)["S"]
         s_in = c2.number_input("Special allowance", -HEAD, HEAD, 2_91_533, 1, key="j_S")
@@ -348,6 +397,54 @@ with tab_b:
                                 {"Rent": rent_t, "EMIs": emi_t, "Other fixed commitments": oth},
                                 "Dream income (your guess)" if guess else "Dream income (headline ÷ 12)", "Real income (monthly in-hand)")
 
+    # ----- year-one cash calendar -----
+    st.markdown("#### Year one, month by month: when does the money actually arrive?")
+    MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    start = st.selectbox("Joining month", MONTHS, index=6, key="cal_start")
+    s0 = MONTHS.index(start)
+    vb_y, bt_y = bonus_tax(q, 0 if ev_sw else payout)
+    share = (bt_y / vb_y) if vb_y else 0
+    living = float(bud_rp.loc[~bud_rp["Item"].isin(["Rent", "EMIs", "Other fixed commitments"]) & (bud_rp["Type"] != "Save"), "Real ₹"].sum())
+    saving = float(bud_rp.loc[bud_rp["Type"] == "Save", "Real ₹"].sum())
+    emi_start = 7 if persona.startswith("Kavin") else 1
+    cal, bal_run = [], 0.0
+    for m in range(1, 13):
+        mon = MONTHS[(s0 + m - 1) % 12]
+        works = not (ev_sw and m > 10)
+        sal = q["inh"] if works else 0
+        jb = q["J"] * (1 - share) if m == 1 else 0
+        reloc = q["R"] if m == 1 else 0
+        var = q["V"] * payout * (1 - share) if (mon == "Apr" and m >= 6 and not (ev_sw and m >= 10)) else 0
+        claw = -q["J"] if (ev_sw and m == 10 and q["C"] >= 10) else 0
+        emi_m = emi_t if m >= emi_start else 0
+        out = rent_t + oth + emi_m + living + (q["R"] if m == 1 else 0) + saving
+        net = sal + jb + reloc + var + claw - out
+        bal_run += net
+        cal.append({"Month": f"{m:02d} {mon}", "Salary": round(sal), "Bonuses (after tax)": round(jb + var), "Relocation": round(reloc),
+                    "Clawback": round(claw), "Rent + EMI + fixed": round(rent_t + oth + emi_m), "Living costs": round(living + (q["R"] if m == 1 else 0)),
+                    "Savings plan": round(saving), "Net this month": round(net), "Running balance": round(bal_run)})
+    cal_df = pd.DataFrame(cal)
+    base = alt.Chart(cal_df).encode(x=alt.X("Month:N", sort=None, title=None))
+    bars = base.mark_bar(cornerRadiusEnd=3).encode(
+        y=alt.Y("Net this month:Q", title="₹"), color=alt.condition("datum['Net this month'] >= 0", alt.value(GREEN), alt.value(RED)),
+        tooltip=list(cal_df.columns))
+    line = base.mark_line(point=True, color=NAVY, strokeWidth=2).encode(y="Running balance:Q")
+    st.altair_chart((bars + line).properties(height=300), width="stretch")
+    st.caption("Bars: what's left each month after rent, EMIs, living costs and your savings plan. Line: running balance. "
+               + ("Kavin's EMI starts in month 7. " if persona.startswith("Kavin") else "")
+               + "Variable pay arrives only in April; the joining bonus comes in month 1, both after the extra tax they trigger. Relocation reimburses a cost you pay.")
+    worst = cal_df.loc[cal_df["Running balance"].idxmin()]
+    if worst["Running balance"] < 0:
+        st.error(f"Cash runs out in {worst['Month'][3:]} (month {int(worst['Month'][:2])}): the running balance falls to {inr(worst['Running balance'])}. What will you change?")
+    else:
+        st.success(f"You end year one with {inr(bal_run)} in the bank, on top of your savings plan of {inr(saving * 12)}.")
+        if real_rp["gap"] < 0:
+            st.warning("Careful: your monthly budget is short, but one-time money hides it in year one"
+                       + (" (the joining bonus, April's variable pay and the EMI holiday)" if persona.startswith("Kavin") else " (the joining bonus and April's variable pay)")
+                       + ". Year two has no joining bonus.")
+    with st.expander("See the month-by-month table"):
+        st.dataframe(cal_df, hide_index=True, width="stretch")
+
 # ---------- score ----------
 QUESTIONS = ["Can I pay my EMI and rent every month from the in-hand alone?",
              "How much is left to save each month after fixed commitments?",
@@ -368,6 +465,23 @@ with tab_s:
     for c, (name, v) in zip(tc, totals.items()):
         c.metric(name + (" · leading" if best > 0 and v == best else ""), f"{int(v)} / 20")
     st.caption("The best offer isn't the biggest CTC. It's the one you can live on.")
+    if st.button(f"Submit our scores to room {room or '…'}", type="primary", disabled=not (room and group), key="sub_scores",
+                 help="Enter the room code and your group name in the sidebar first."):
+        rd = room_data(room)
+        with BOARD["lock"]:
+            rd["scores"][group] = {c: int(v) for c, v in totals.items()}
+        st.success("Scores submitted to the class leaderboard.")
+    if room:
+        st.markdown("#### Class leaderboard")
+        if st.button("Refresh leaderboard", key="lb_ref"):
+            pass
+        sc = room_data(room)["scores"]
+        if sc:
+            tot = pd.DataFrame(sc).T.sum().sort_values(ascending=False)
+            st.dataframe(pd.DataFrame({"Committee": tot.index, "Class total": tot.values.astype(int), "Groups scoring": len(sc)}),
+                         hide_index=True, width="stretch")
+        else:
+            st.caption("No scores submitted in this room yet.")
 
 # ---------- reflect and submit ----------
 REFLECT = ["What was your guess, what was your real monthly in-hand, and what explains most of the gap?",
@@ -486,6 +600,9 @@ xp = 100 * len(earned)
 LEVELS = [(0, "Campus Rookie"), (300, "Payslip Reader"), (600, "Budget Boss"), (900, "CFO of My Life")]
 level = [n for t, n in LEVELS if xp >= t][-1]
 nxt = next((t for t, _ in LEVELS if t > xp), None)
+if room and group:
+    with BOARD["lock"]:
+        room_data(room)["xp"][group] = xp
 prev = set(st.session_state.get("earned_ids", []))
 for sid, emo, name, how, _ in earned:
     if sid not in prev and st.session_state.get("seen_once"):
@@ -497,10 +614,10 @@ st.session_state.update(earned_ids=[x[0] for x in earned], earned_names=[x[2] fo
 with tab_r:
     st.subheader("Reflect, then download your workbook")
     st.write("Answer the questions in your own words, then download the Excel workbook and submit it as your instructor asks.")
-    a, b, c = st.columns(3)
-    group = a.text_input("Group name or number", key="r_group")
+    a, b = st.columns(2)
+    a.text_input("Group name or number (set in the sidebar)", value=group, disabled=True, key="r_group_show")
     members = b.text_input("Members (roll numbers)", key="r_members")
-    role = c.selectbox("Your side in the role play", ["Joinee", "Committee"], key="r_role")
+    role = st.selectbox("Your side in the role play", ["Joinee", "Committee"], key="r_role")
     answers = [st.text_area(f"{n}. {qq}", key=f"r_{n}", height=90) for n, qq in enumerate(REFLECT, 1)]
     done = sum(len(x.strip().split()) >= 15 for x in answers)
     st.progress(done / len(REFLECT), text=f"{done} of {len(REFLECT)} answers have at least 15 words")
@@ -530,11 +647,18 @@ with tab_r:
                             ("XP", st.session_state.get("xp", 0))], columns=["Item", "Value"])
     refl = pd.DataFrame({"Question": REFLECT, "Answer": answers})
     budget_x = bud_rp.copy()
-    xbytes = to_xlsx({"Summary": summary, "Reflections": refl, "Offer letter (joinee)": letter_j, "Take-home ladder": ladder,
+    xbytes = to_xlsx({"Summary": summary, "Cash calendar": cal_df, "Reflections": refl, "Offer letter (joinee)": letter_j, "Take-home ladder": ladder,
                       "Budget": budget_x, "Life events": events, "Scores": scores, "Committee design": design})
+    def mark_submitted():
+        if room and group:
+            rd = room_data(room)
+            with BOARD["lock"]:
+                rd["subs"][group] = datetime.now().strftime("%H:%M")
+                rd["xp"][group] = st.session_state.get("xp", 0)
+
     fname = f"DayOneOffer_{(group or 'group').replace(' ', '_')}.xlsx"
     st.download_button("Download my role play workbook (.xlsx)", xbytes, file_name=fname, type="primary",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", disabled=done < len(REFLECT),
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", disabled=done < len(REFLECT), on_click=mark_submitted,
                        help="Answer all six questions (15+ words each) to unlock the download.")
     if done < len(REFLECT):
         st.caption("The download unlocks when all six answers have at least 15 words.")
@@ -552,5 +676,68 @@ with st.sidebar:
         for _, emo, name, how, e in STICKERS:
             st.markdown(f"{'✅' if e else '⬜'} {emo} **{name}**: {how}")
     st.caption(CREDIT)
+
+with tab_i:
+    st.subheader("Instructor view")
+    try:
+        PW = st.secrets.get("INSTRUCTOR_PASSWORD", "")
+    except Exception:
+        PW = ""
+    if not PW:
+        st.info("Set INSTRUCTOR_PASSWORD in your app's Secrets (Streamlit Cloud → app settings → Secrets) to turn this view on.")
+    elif st.text_input("Password", type="password", key="i_pw") != PW:
+        st.caption("Enter the instructor password.")
+    else:
+        rooms = sorted(BOARD["rooms"])
+        if not rooms:
+            st.caption("No rooms yet. Rooms appear when students enter a room code.")
+        else:
+            ir = st.selectbox("Room", rooms, index=rooms.index(room) if room in rooms else 0, key="i_room")
+
+            @st.fragment(run_every=10)
+            def live_panel():
+                rd = room_data(ir)
+                st.caption(f"Live · refreshes every 10 seconds · {datetime.now().strftime('%H:%M:%S')}")
+                offers = pd.DataFrame([{"Committee": c, "Monthly in-hand": round(o["inh"]), "Fixed CTC": round(o["F"]), "Basic": o["B"],
+                                        "Variable": o["V"], "Joining bonus": o["J"], "Clawback (months)": o["C"], "Relocation": o["R"],
+                                        "Retention": o["T"], "ESOPs": o["E"], "PF": o["pf"], "Published": o["time"].strftime("%H:%M")}
+                                       for c, o in sorted(rd["offers"].items())])
+                k1, k2, k3 = st.columns(3)
+                k1.metric("Offers published", len(rd["offers"]))
+                k2.metric("Groups scoring", len(rd["scores"]))
+                k3.metric("Workbooks downloaded", len(rd["subs"]))
+                st.markdown("**Offers**")
+                if len(offers):
+                    st.dataframe(offers, hide_index=True, width="stretch")
+                else:
+                    st.caption("None yet.")
+                sc = pd.DataFrame(rd["scores"]).T if rd["scores"] else pd.DataFrame()
+                lb = pd.DataFrame()
+                if len(sc):
+                    tot = sc.sum().sort_values(ascending=False)
+                    lb = pd.DataFrame({"Committee": tot.index, "Class total": tot.values.astype(int)})
+                    st.markdown("**Which offer would the class sign?**")
+                    st.altair_chart(alt.Chart(lb).mark_bar(cornerRadiusEnd=4, color=ORANGE).encode(
+                        x=alt.X("Class total:Q"), y=alt.Y("Committee:N", sort="-x", title=None),
+                        tooltip=["Committee", "Class total"]).properties(height=40 * len(lb) + 20), width="stretch")
+                xpdf = pd.DataFrame(sorted(rd["xp"].items(), key=lambda x: -x[1]), columns=["Group", "XP"])
+                if len(xpdf):
+                    xpdf["Downloaded workbook"] = xpdf["Group"].map(rd["subs"]).fillna("–")
+                    st.markdown("**Sticker XP by group**")
+                    st.dataframe(xpdf, hide_index=True, width="stretch")
+                rec = {"Offers": offers if len(offers) else pd.DataFrame({"Note": ["No offers"]}),
+                       "Score totals": lb if len(lb) else pd.DataFrame({"Note": ["No scores"]}),
+                       "Scores by group": sc.reset_index().rename(columns={"index": "Group"}) if len(sc) else pd.DataFrame({"Note": ["No scores"]}),
+                       "XP and submissions": xpdf if len(xpdf) else pd.DataFrame({"Note": ["No groups"]}),
+                       "About": pd.DataFrame([("Room", ir), ("Downloaded", datetime.now().strftime("%d %b %Y %H:%M")), ("Credit", CREDIT)], columns=["Item", "Value"])}
+                st.download_button("Download class record (.xlsx)", to_xlsx(rec), file_name=f"DayOneOffer_room_{ir}.xlsx",
+                                   mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="i_dl")
+
+            live_panel()
+            if st.button(f"Clear room {ir}", key="i_clear", help="Removes this room's offers, scores and XP from memory."):
+                with BOARD["lock"]:
+                    BOARD["rooms"].pop(ir, None)
+                st.rerun()
+        st.caption("Data lives only in the app's memory and empties when the app restarts. Download the class record before you leave.")
 
 st.markdown(f'<div class="foot">{CREDIT}<br>For teaching use. Tax and payroll rules are simplified; check your own payslip.</div>', unsafe_allow_html=True)
