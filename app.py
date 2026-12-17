@@ -3,6 +3,9 @@ Committees design an ₹18 lakh CTC offer; joinees copy the offer letter line by
 see their real monthly take-home, apply life events and score every offer.
 Run:  streamlit run app.py
 """
+import io
+from datetime import date
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -19,7 +22,14 @@ h1,h2,h3{{color:{NAVY}}}
 .call{{border-left:4px solid {ORANGE};padding:8px 14px;background:#f6f7fc;border-radius:6px}}
 .row{{display:grid;grid-template-columns:13em 1fr 7em;gap:8px;align-items:center;font-size:15px;padding:2px 0}}
 .bar{{height:20px;border-radius:4px}}
+.credit{{font-size:14px;color:#566086;margin-top:-6px}}
+.stk{{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;text-align:center;font-size:12px;line-height:1.2}}
+.stk div{{padding:4px}} .lock{{filter:grayscale(1);opacity:.35}}
+.lvl{{background:{NAVY};color:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px}}
+.lvl b{{font-size:20px;display:block}}
+.foot{{text-align:center;color:#566086;font-size:13px;padding:24px 0 8px;border-top:1px solid #e3e6f2;margin-top:30px}}
 </style>""", unsafe_allow_html=True)
+CREDIT = "Designed by Dr. Shalini Velappan, IIM Tiruchirappalli · LiFin Labs (lifinlab.com)"
 
 
 # ---------- calculations ----------
@@ -95,11 +105,12 @@ SAMPLE = dict(B=6_75_000, H=2_70_000, V=1_50_000, J=1_50_000, R=50_000, T=1_00_0
 
 # ---------- header ----------
 st.title("Day One Offer · role play lab")
+st.markdown(f'<div class="credit">{CREDIT}</div>', unsafe_allow_html=True)
 st.write("Vettri Consumer Tech is hiring 12 HR Management Trainees with an ₹18 lakh headline CTC. "
          "Committees design the offer. Joinees find out what it puts in the bank, and decide which offer wins.")
 st.markdown('<div class="strip">Comp and Ben asks what the offer costs. Personal Finance asks what it pays.</div>', unsafe_allow_html=True)
 
-tab_c, tab_j, tab_b, tab_s, tab_t = st.tabs(["Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Terms"])
+tab_c, tab_j, tab_b, tab_s, tab_r, tab_m, tab_t = st.tabs(["Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Reflect and submit", "My first salary", "Terms"])
 
 # ---------- committee ----------
 with tab_c:
@@ -265,59 +276,52 @@ with tab_j:
 
 
 # ---------- budget ----------
-LINES = [  # (item, type, dream default, real default) - fixed commitments filled from the Joinee tab
+LINES = [  # (item, type, dream default, real default); fixed commitments are passed in
     ("Rent", "Need", None, None), ("EMIs", "Need", None, None), ("Other fixed commitments", "Need", None, None),
     ("Food and groceries", "Need", 15_000, 10_000), ("Transport", "Need", 6_000, 4_000),
     ("Phone and internet", "Need", 2_000, 1_200), ("Insurance (health, term)", "Need", 2_000, 1_500),
     ("Eating out and shopping", "Want", 18_000, 6_000), ("Travel and weekends", "Want", 15_000, 4_000),
     ("Subscriptions and gadgets", "Want", 5_000, 1_500),
     ("Emergency fund", "Save", 10_000, 5_000), ("SIP / investments", "Save", 15_000, 5_000)]
-with tab_b:
-    who = persona.split(",")[0]
-    st.subheader(f"Can {who} live on this offer? Dream budget vs real budget")
-    st.write("Your **dream budget** is what you planned on the number you guessed. Your **real budget** has to fit "
-             "the monthly in-hand from your offer letter. Rent, EMIs and fixed commitments come from the Joinee tab; "
-             "edit every other line.")
-    dream_inc = guess if guess else h12
-    real_inc = q["inh"]
+
+
+def budget_ui(key, dream_inc, real_inc, fixed, dream_label, real_label):
+    """Dream vs real monthly budget. Returns the edited table and the real-budget stats."""
     a, b = st.columns(2)
-    a.metric("Dream income (your guess)" if guess else "Dream income (headline ÷ 12)", inr(dream_inc))
-    b.metric("Real income (monthly in-hand)", inr(real_inc), delta=("-" if real_inc < dream_inc else "+") + "₹" + format_inr(abs(round(real_inc - dream_inc))) + " vs dream", delta_color="normal")
-    fixed = {"Rent": rent_t, "EMIs": emi_t, "Other fixed commitments": oth}
+    a.metric(dream_label, inr(dream_inc))
+    b.metric(real_label, inr(real_inc), delta=("-" if real_inc < dream_inc else "+") + "₹" + format_inr(abs(round(real_inc - dream_inc))) + " vs plan", delta_color="normal")
     df0 = pd.DataFrame([{"Item": i, "Type": t, "Dream ₹": fixed.get(i, d), "Real ₹": fixed.get(i, r)} for i, t, d, r in LINES])
-    bk = f"bud_{persona}_{int(emi_t)}_{int(rent_t)}_{int(oth)}"
-    ed = st.data_editor(df0, key=bk, hide_index=True, width="stretch", num_rows="dynamic", height=36 * (len(df0) + 2),
+    ed = st.data_editor(df0, key=key + "_" + "_".join(str(int(v)) for v in fixed.values()), hide_index=True, width="stretch",
+                        num_rows="dynamic", height=36 * (len(df0) + 2),
                         column_config={"Type": st.column_config.SelectboxColumn("Type", options=["Need", "Want", "Save"], required=True),
                                        "Dream ₹": st.column_config.NumberColumn("Dream ₹ a month", min_value=0, step=500),
                                        "Real ₹": st.column_config.NumberColumn("Real ₹ a month", min_value=0, step=500)})
-    ed = ed.fillna({"Dream ₹": 0, "Real ₹": 0, "Type": "Want"})
-
-    def summary(col, inc):
-        tot = ed[col].sum()
-        by = ed.groupby("Type")[col].sum().reindex(["Need", "Want", "Save"], fill_value=0)
-        return tot, by, inc - tot
-
+    ed = ed.fillna({"Dream ₹": 0, "Real ₹": 0, "Type": "Want", "Item": "Other"})
+    stats = {}
     cd, cr = st.columns(2, gap="large")
     for col, inc, box, title in [("Dream ₹", dream_inc, cd, "Dream budget"), ("Real ₹", real_inc, cr, "Real budget")]:
-        tot, by, gap = summary(col, inc)
+        tot = ed[col].sum()
+        by = ed.groupby("Type")[col].sum().reindex(["Need", "Want", "Save"], fill_value=0)
+        gap = inc - tot
         with box:
             st.markdown(f"#### {title}")
-            st.metric("Total planned", inr(tot), delta=("Unplanned " + inr(gap)) if gap >= 0 else ("-Short by " + inr(-gap)),
-                      delta_color="normal")
+            st.metric("Total planned", inr(tot), delta=("Unplanned " + inr(gap)) if gap >= 0 else ("-Short by " + inr(-gap)), delta_color="normal")
             share = by / inc * 100 if inc else by * 0
             st.dataframe(pd.DataFrame({"Bucket": ["Needs", "Wants", "Savings"], "₹ a month": [inr(v) for v in by],
                                        "% of income": [f"{v:.0f}%" for v in share], "50/30/20 guide": ["50%", "30%", "20%"]}),
                          hide_index=True, width="stretch")
             emi_share = (ed.loc[ed["Item"] == "EMIs", col].sum() / inc * 100) if inc else 0
             sav = by["Save"] + max(gap, 0)
-            needs = by["Need"]
-            ef = 6 * needs
+            ef = 6 * by["Need"]
+            ef_m = ef / by["Save"] if by["Save"] > 0 else float("inf")
             st.markdown(f"- EMIs take **{emi_share:.0f}%** of income" + (" (lenders get uneasy above about 40–50%)" if emi_share > 40 else ""))
             st.markdown(f"- Savings rate: **{sav / inc * 100:.0f}%** of income" if inc else "- Savings rate: –")
             st.markdown(f"- Six-month emergency fund: **{inr(ef)}**; at {inr(by['Save'])} saved a month that takes "
-                        + (f"**{ef / by['Save']:.0f} months**" if by["Save"] > 0 else "**forever** (nothing saved)"))
+                        + (f"**{ef_m:.0f} months**" if by["Save"] > 0 else "**forever** (nothing saved)"))
             if gap < 0:
                 st.error(f"{title} doesn't fit: cut {inr(-gap)} a month, or borrow, or change the offer you accept.")
+            stats[title] = dict(total=tot, gap=gap, needs=by["Need"], wants=by["Want"], save=by["Save"], emi_share=emi_share,
+                                savings_rate=sav / inc * 100 if inc else 0, ef=ef, ef_months=ef_m)
     st.markdown("#### Where the dream meets the payslip")
     long = ed.melt(id_vars=["Item"], value_vars=["Dream ₹", "Real ₹"], var_name="Budget", value_name="₹ a month")
     long["Budget"] = long["Budget"].str.replace(" ₹", "")
@@ -327,13 +331,22 @@ with tab_b:
         color=alt.Color("Budget:N", scale=alt.Scale(domain=["Dream", "Real"], range=[ORANGE, NAVY]), legend=alt.Legend(orient="top", title=None)),
         tooltip=["Item", "Budget", alt.Tooltip("₹ a month:Q", format=",")]).properties(height=34 * len(ed))
     st.altair_chart(ch, width="stretch")
-    tot_d, tot_r = ed["Dream ₹"].sum(), ed["Real ₹"].sum()
     cut = (ed["Dream ₹"] - ed["Real ₹"]).sort_values(ascending=False)
     top = [ed.loc[i, "Item"] for i in cut.index[:3] if cut[i] > 0]
     if top:
-        st.info("Biggest cuts from dream to real: " + ", ".join(top) +
-                ". Debrief: which cut hurts most, and which offer design would have saved it?")
+        st.info("Biggest cuts from dream to real: " + ", ".join(top) + ". Which cut hurts most, and what would have saved it?")
     st.caption("50/30/20 is a rule of thumb, not a law: with an education loan, needs often run above 50% in year one.")
+    return ed, stats["Real budget"]
+
+
+with tab_b:
+    who = persona.split(",")[0]
+    st.subheader(f"Can {who} live on this offer? Dream budget vs real budget")
+    st.write("Your **dream budget** is what you planned on the number you guessed. Your **real budget** has to fit "
+             "the monthly in-hand from your offer letter. Rent, EMIs and fixed commitments come from the Joinee tab; edit every other line.")
+    bud_rp, real_rp = budget_ui(f"bud_{persona}", guess if guess else h12, q["inh"],
+                                {"Rent": rent_t, "EMIs": emi_t, "Other fixed commitments": oth},
+                                "Dream income (your guess)" if guess else "Dream income (headline ÷ 12)", "Real income (monthly in-hand)")
 
 # ---------- score ----------
 QUESTIONS = ["Can I pay my EMI and rent every month from the in-hand alone?",
@@ -356,6 +369,88 @@ with tab_s:
         c.metric(name + (" · leading" if best > 0 and v == best else ""), f"{int(v)} / 20")
     st.caption("The best offer isn't the biggest CTC. It's the one you can live on.")
 
+# ---------- reflect and submit ----------
+REFLECT = ["What was your guess, what was your real monthly in-hand, and what explains most of the gap?",
+           "Which line of the offer letter surprised you most, and why?",
+           "Which life event hurt your persona most? What in the offer, or in the budget, would have protected them?",
+           "Which committee's offer would you sign, and what trade-off did you accept?",
+           "As a future HR manager, what will you say on an offer call so that no joinee feels cheated in month one?",
+           "Write one money rule you will follow in your first year at work."]
+
+
+def to_xlsx(sheets):
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        for name, df in sheets.items():
+            df.to_excel(xw, sheet_name=name[:31], index=False)
+            ws = xw.sheets[name[:31]]
+            for c in ws[1]:
+                c.font = __import__("openpyxl").styles.Font(bold=True, color="FFFFFF")
+                c.fill = __import__("openpyxl").styles.PatternFill("solid", fgColor=NAVY[1:])
+            for col in ws.columns:
+                w = max(len(str(x.value or "")) for x in col)
+                ws.column_dimensions[col[0].column_letter].width = min(70, max(12, w + 2))
+                for x in col:
+                    x.alignment = __import__("openpyxl").styles.Alignment(wrap_text=True, vertical="top")
+    return buf.getvalue()
+
+
+done = sum(len(str(st.session_state.get(f"r_{n}", "")).strip().split()) >= 15 for n in range(1, len(REFLECT) + 1))
+
+# ---------- my first salary ----------
+with tab_m:
+    st.subheader("My first salary: plan your real offer")
+    st.write("Use this after you get your real offer letter. Type in your own numbers (any CTC), see your monthly take-home, "
+             "and plan your first-year budget. Nothing is stored: download your plan before you close the page.")
+    st.caption("Uses the new tax regime (FY 2026-27) and a simplified payslip. Check the final numbers against your actual payslip.")
+    a, b = st.columns(2)
+    with a:
+        st.markdown("**Fixed pay (annual ₹)**")
+        mB = st.number_input("Basic", 0, 10**8, 0, 10_000, key="m_B")
+        mH = st.number_input("HRA", 0, 10**8, 0, 10_000, key="m_H")
+        mS = st.number_input("Special allowance and other fixed allowances", 0, 10**8, 0, 10_000, key="m_S")
+        mPF = st.selectbox("Your PF deduction", ["12% of Basic", "Capped at ₹1,800 a month", "No PF"], key="m_PF")
+        mPT = st.number_input("Professional tax a year (₹; varies by state, 0 in some)", 0, 10_000, 2_500, 100, key="m_PT")
+        mOth = st.number_input("Other monthly payroll deductions (canteen, insurance top-up) ₹", 0, 10**6, 0, 100, key="m_od")
+    with b:
+        st.markdown("**Not paid every month (annual ₹)**")
+        mV = st.number_input("Variable pay / performance bonus (target)", 0, 10**8, 0, 10_000, key="m_V")
+        mJ = st.number_input("Joining bonus", 0, 10**8, 0, 10_000, key="m_J")
+        mL = st.number_input("Long-term pay (retention bonus, ESOP/RSU value)", 0, 10**8, 0, 10_000, key="m_L")
+        mEmp = st.number_input("Employer PF + gratuity + other benefits in CTC", 0, 10**8, 0, 10_000, key="m_E")
+        st.markdown("**My monthly life (₹)**")
+        mRent = st.number_input("Rent", 0, 10**7, 0, 500, key="m_rent")
+        mEmi = st.number_input("EMIs (education loan, vehicle, phone)", 0, 10**7, 0, 500, key="m_emi")
+        mFix = st.number_input("Money sent home and other fixed commitments", 0, 10**7, 0, 500, key="m_fix")
+    my_cash = mB + mH + mS
+    my_pf = {"12% of Basic": mB * .12, "Capped at ₹1,800 a month": min(21_600, mB * .12), "No PF": 0}[mPF]
+    my_tax = income_tax(my_cash)
+    my_inh = (my_cash - my_pf - mPT - my_tax) / 12 - mOth
+    my_ctc = my_cash + mV + mJ + mL + mEmp
+    vbx = mV + mJ
+    my_bt = income_tax(my_cash + vbx) - my_tax
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Your CTC", inr(my_ctc))
+    k2.metric("Income tax on fixed pay (year)", inr(my_tax))
+    k3.metric("Monthly in-hand", inr(my_inh))
+    k4.metric("Tax when bonuses arrive", inr(my_bt))
+    if my_cash and mB < .5 * (my_cash + mEmp):
+        st.warning("Your Basic looks below half of your pay. Under the labour codes, wages (Basic + DA) should be at least 50%; ask HR how your structure complies.")
+    if my_cash:
+        st.markdown("#### My first-year budget")
+        bud_my, real_my = budget_ui("bud_my", my_ctc / 12, my_inh, {"Rent": mRent, "EMIs": mEmi, "Other fixed commitments": mFix},
+                                    "What the CTC sounds like (CTC ÷ 12)", "My real monthly in-hand")
+        plan = pd.DataFrame([("Credit", CREDIT), ("Date", date.today().strftime("%d %b %Y")), ("CTC", my_ctc), ("Fixed cash salary", my_cash),
+                             ("Your PF (year)", round(my_pf)), ("Professional tax (year)", mPT), ("Income tax on fixed pay (year)", round(my_tax)),
+                             ("Monthly in-hand", round(my_inh)), ("Bonuses this year", vbx), ("Extra tax when bonuses arrive", round(my_bt)),
+                             ("Real budget gap (₹ a month)", round(real_my["gap"])), ("Savings rate (%)", round(real_my["savings_rate"])),
+                             ("Six-month emergency fund (₹)", round(real_my["ef"]))], columns=["Item", "Value"])
+        st.download_button("Download my salary plan (.xlsx)", to_xlsx({"My salary": plan, "My budget": bud_my}),
+                           file_name="My_first_salary_plan.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    else:
+        real_my = None
+        st.info("Enter your Basic, HRA and allowances to see your take-home and plan your budget.")
+
 # ---------- terms ----------
 with tab_t:
     st.subheader("Terms used in this role play")
@@ -372,3 +467,90 @@ with tab_t:
              ("Wage rule", "Labour codes: Basic (with DA) at least 50% of pay. Here: Basic at least 50% of fixed CTC.")]
     st.dataframe(pd.DataFrame(terms, columns=["Term", "Definition"]), hide_index=True, width="stretch")
     st.caption("Simplified for class: professional tax ₹2,500 a year; gratuity 4.81% of Basic; no other deductions or exemptions.")
+
+# ---------- stickers, XP and credit ----------
+STICKERS = [  # (id, emoji, name, how to earn, earned?)
+    ("rules", "🧮", "Rule Keeper", "Design an offer that passes every rule", not bad),
+    ("detective", "🔍", "Payslip Detective", "Copy an offer letter that adds up to ₹18 lakh", okS and abs(q["head"] - HEAD) <= 1000),
+    ("reality", "🎯", "Reality Check", "Write your guess and face the gap", bool(guess)),
+    ("cliff", "🧗", "Cliff Spotter", "See bonuses cross the ₹12 lakh line", (not ev_sw) and bt > 0),
+    ("storm", "⛈️", "Storm Survivor", "Survive 2+ life events without going short", (ev_bad + ev_mum + ev_loan + ev_sw) >= 2 and left_m >= 0),
+    ("balance", "⚖️", "Budget Balancer", "Make the real budget fit the in-hand", real_rp["gap"] >= 0),
+    ("safety", "🛟", "Safety Net", "Build a 6-month emergency fund within 12 months", real_rp["ef_months"] <= 12),
+    ("judge", "🗳️", "Fair Judge", "Score at least 2 offers on every question", int((edited > 0).all().sum()) >= 2),
+    ("reflect", "📝", "Deep Thinker", "Answer all six reflection questions", done == len(REFLECT)),
+    ("dayone", "💼", "Day One Ready", "Plan your own first salary with a budget that fits", real_my is not None and real_my["gap"] >= 0),
+]
+earned = [x for x in STICKERS if x[4]]
+xp = 100 * len(earned)
+LEVELS = [(0, "Campus Rookie"), (300, "Payslip Reader"), (600, "Budget Boss"), (900, "CFO of My Life")]
+level = [n for t, n in LEVELS if xp >= t][-1]
+nxt = next((t for t, _ in LEVELS if t > xp), None)
+prev = set(st.session_state.get("earned_ids", []))
+for sid, emo, name, how, _ in earned:
+    if sid not in prev and st.session_state.get("seen_once"):
+        st.toast(f"{emo} Sticker unlocked: {name}!")
+if st.session_state.get("seen_once") and level != st.session_state.get("level") and xp > st.session_state.get("xp", 0):
+    st.balloons()
+st.session_state.update(earned_ids=[x[0] for x in earned], earned_names=[x[2] for x in earned], xp=xp, level=level, seen_once=True)
+
+with tab_r:
+    st.subheader("Reflect, then download your workbook")
+    st.write("Answer the questions in your own words, then download the Excel workbook and submit it as your instructor asks.")
+    a, b, c = st.columns(3)
+    group = a.text_input("Group name or number", key="r_group")
+    members = b.text_input("Members (roll numbers)", key="r_members")
+    role = c.selectbox("Your side in the role play", ["Joinee", "Committee"], key="r_role")
+    answers = [st.text_area(f"{n}. {qq}", key=f"r_{n}", height=90) for n, qq in enumerate(REFLECT, 1)]
+    done = sum(len(x.strip().split()) >= 15 for x in answers)
+    st.progress(done / len(REFLECT), text=f"{done} of {len(REFLECT)} answers have at least 15 words")
+    letter_j = pd.DataFrame([("Basic", q["B"]), ("HRA", q["H"]), ("Special allowance", q["S"]), ("Employer PF", q["pf"]),
+                             ("Gratuity", q["gr"]), ("Fixed CTC", q["F"]), ("Variable pay (target)", q["V"]),
+                             ("Joining bonus", q["J"]), ("Clawback (months)", q["C"]), ("Relocation", q["R"]),
+                             ("Retention bonus", q["T"]), ("ESOP grant value", q["E"]), ("Headline CTC", q["head"])],
+                            columns=["Component", "Annual ₹"])
+    ladder = pd.DataFrame([(t, round(v)) for t, v, _ in rows], columns=["Step", "₹ a month"])
+    events = pd.DataFrame([("Bad year (variable at 60%)", ev_bad), ("Mumbai posting", ev_mum), ("Loan reset", ev_loan),
+                           ("Month-10 switch", ev_sw)], columns=["Life event", "Applied"])
+    scores = edited.copy()
+    scores.loc["TOTAL"] = scores.sum()
+    scores = scores.reset_index().rename(columns={"index": "Question"})
+    design = pd.DataFrame([(t, v) for t, v in [("Basic", p["B"]), ("HRA", p["H"]), ("Special allowance", p["S"]), ("Employer PF", p["pf"]),
+                                               ("Gratuity", p["gr"]), ("Fixed CTC", p["F"]), ("Variable pay", p["V"]), ("Joining bonus", p["J"]),
+                                               ("Clawback (months)", p["C"]), ("Relocation", p["R"]), ("Retention bonus", p["T"]),
+                                               ("ESOP grant value", p["E"]), ("Monthly in-hand", round(p["inh"])),
+                                               ("All rules passed", "Yes" if not bad else "No")]], columns=["Committee design", "Value"])
+    summary = pd.DataFrame([("Credit", CREDIT), ("Date", date.today().strftime("%d %b %Y")), ("Group", group), ("Members", members),
+                            ("Side", role), ("Persona", persona), ("Committee", st.session_state.get("j_no", 1)),
+                            ("Guess (₹ a month)", guess), ("Real monthly in-hand (₹)", round(q["inh"])),
+                            ("Gap (₹ a month)", round(guess - q["inh"]) if guess else ""),
+                            ("Left to spend and save (₹ a month)", round(left_m)),
+                            ("Real budget gap (₹ a month)", round(real_rp["gap"])), ("Savings rate (%)", round(real_rp["savings_rate"])),
+                            ("Stickers earned", ", ".join(st.session_state.get("earned_names", []))),
+                            ("XP", st.session_state.get("xp", 0))], columns=["Item", "Value"])
+    refl = pd.DataFrame({"Question": REFLECT, "Answer": answers})
+    budget_x = bud_rp.copy()
+    xbytes = to_xlsx({"Summary": summary, "Reflections": refl, "Offer letter (joinee)": letter_j, "Take-home ladder": ladder,
+                      "Budget": budget_x, "Life events": events, "Scores": scores, "Committee design": design})
+    fname = f"DayOneOffer_{(group or 'group').replace(' ', '_')}.xlsx"
+    st.download_button("Download my role play workbook (.xlsx)", xbytes, file_name=fname, type="primary",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", disabled=done < len(REFLECT),
+                       help="Answer all six questions (15+ words each) to unlock the download.")
+    if done < len(REFLECT):
+        st.caption("The download unlocks when all six answers have at least 15 words.")
+
+
+with st.sidebar:
+    st.markdown(f'<div class="lvl">Level<b>{level}</b>{xp} XP' + (f" · {nxt - xp} XP to the next level" if nxt else " · top level!") + "</div>",
+                unsafe_allow_html=True)
+    st.progress(min(1.0, xp / 1000))
+    st.markdown("**Sticker book**")
+    cells = "".join(f'<div class="{"" if e else "lock"}" title="{how}"><span style="font-size:34px">{emo}</span><br>{name}</div>'
+                    for _, emo, name, how, e in STICKERS)
+    st.markdown(f'<div class="stk">{cells}</div>', unsafe_allow_html=True)
+    with st.expander("How to earn stickers"):
+        for _, emo, name, how, e in STICKERS:
+            st.markdown(f"{'✅' if e else '⬜'} {emo} **{name}**: {how}")
+    st.caption(CREDIT)
+
+st.markdown(f'<div class="foot">{CREDIT}<br>For teaching use. Tax and payroll rules are simplified; check your own payslip.</div>', unsafe_allow_html=True)
