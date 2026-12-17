@@ -3,6 +3,7 @@ Committees design an ₹18 lakh CTC offer; joinees copy the offer letter line by
 see their real monthly take-home, apply life events and score every offer.
 Run:  streamlit run app.py
 """
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -98,7 +99,7 @@ st.write("Vettri Consumer Tech is hiring 12 HR Management Trainees with an ₹18
          "Committees design the offer. Joinees find out what it puts in the bank, and decide which offer wins.")
 st.markdown('<div class="strip">Comp and Ben asks what the offer costs. Personal Finance asks what it pays.</div>', unsafe_allow_html=True)
 
-tab_c, tab_j, tab_s, tab_t = st.tabs(["Committee: design", "Joinee: live on it", "Score the offers", "Terms"])
+tab_c, tab_j, tab_b, tab_s, tab_t = st.tabs(["Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Terms"])
 
 # ---------- committee ----------
 with tab_c:
@@ -261,6 +262,78 @@ with tab_j:
             st.caption("Loan reset affects only Kavin.")
         if left_m < 0:
             st.error("You are short every month: what will you cut, borrow or change?")
+
+
+# ---------- budget ----------
+LINES = [  # (item, type, dream default, real default) - fixed commitments filled from the Joinee tab
+    ("Rent", "Need", None, None), ("EMIs", "Need", None, None), ("Other fixed commitments", "Need", None, None),
+    ("Food and groceries", "Need", 15_000, 10_000), ("Transport", "Need", 6_000, 4_000),
+    ("Phone and internet", "Need", 2_000, 1_200), ("Insurance (health, term)", "Need", 2_000, 1_500),
+    ("Eating out and shopping", "Want", 18_000, 6_000), ("Travel and weekends", "Want", 15_000, 4_000),
+    ("Subscriptions and gadgets", "Want", 5_000, 1_500),
+    ("Emergency fund", "Save", 10_000, 5_000), ("SIP / investments", "Save", 15_000, 5_000)]
+with tab_b:
+    who = persona.split(",")[0]
+    st.subheader(f"Can {who} live on this offer? Dream budget vs real budget")
+    st.write("Your **dream budget** is what you planned on the number you guessed. Your **real budget** has to fit "
+             "the monthly in-hand from your offer letter. Rent, EMIs and fixed commitments come from the Joinee tab; "
+             "edit every other line.")
+    dream_inc = guess if guess else h12
+    real_inc = q["inh"]
+    a, b = st.columns(2)
+    a.metric("Dream income (your guess)" if guess else "Dream income (headline ÷ 12)", inr(dream_inc))
+    b.metric("Real income (monthly in-hand)", inr(real_inc), delta=("-" if real_inc < dream_inc else "+") + "₹" + format_inr(abs(round(real_inc - dream_inc))) + " vs dream", delta_color="normal")
+    fixed = {"Rent": rent_t, "EMIs": emi_t, "Other fixed commitments": oth}
+    df0 = pd.DataFrame([{"Item": i, "Type": t, "Dream ₹": fixed.get(i, d), "Real ₹": fixed.get(i, r)} for i, t, d, r in LINES])
+    bk = f"bud_{persona}_{int(emi_t)}_{int(rent_t)}_{int(oth)}"
+    ed = st.data_editor(df0, key=bk, hide_index=True, width="stretch", num_rows="dynamic", height=36 * (len(df0) + 2),
+                        column_config={"Type": st.column_config.SelectboxColumn("Type", options=["Need", "Want", "Save"], required=True),
+                                       "Dream ₹": st.column_config.NumberColumn("Dream ₹ a month", min_value=0, step=500),
+                                       "Real ₹": st.column_config.NumberColumn("Real ₹ a month", min_value=0, step=500)})
+    ed = ed.fillna({"Dream ₹": 0, "Real ₹": 0, "Type": "Want"})
+
+    def summary(col, inc):
+        tot = ed[col].sum()
+        by = ed.groupby("Type")[col].sum().reindex(["Need", "Want", "Save"], fill_value=0)
+        return tot, by, inc - tot
+
+    cd, cr = st.columns(2, gap="large")
+    for col, inc, box, title in [("Dream ₹", dream_inc, cd, "Dream budget"), ("Real ₹", real_inc, cr, "Real budget")]:
+        tot, by, gap = summary(col, inc)
+        with box:
+            st.markdown(f"#### {title}")
+            st.metric("Total planned", inr(tot), delta=("Unplanned " + inr(gap)) if gap >= 0 else ("-Short by " + inr(-gap)),
+                      delta_color="normal")
+            share = by / inc * 100 if inc else by * 0
+            st.dataframe(pd.DataFrame({"Bucket": ["Needs", "Wants", "Savings"], "₹ a month": [inr(v) for v in by],
+                                       "% of income": [f"{v:.0f}%" for v in share], "50/30/20 guide": ["50%", "30%", "20%"]}),
+                         hide_index=True, width="stretch")
+            emi_share = (ed.loc[ed["Item"] == "EMIs", col].sum() / inc * 100) if inc else 0
+            sav = by["Save"] + max(gap, 0)
+            needs = by["Need"]
+            ef = 6 * needs
+            st.markdown(f"- EMIs take **{emi_share:.0f}%** of income" + (" (lenders get uneasy above about 40–50%)" if emi_share > 40 else ""))
+            st.markdown(f"- Savings rate: **{sav / inc * 100:.0f}%** of income" if inc else "- Savings rate: –")
+            st.markdown(f"- Six-month emergency fund: **{inr(ef)}**; at {inr(by['Save'])} saved a month that takes "
+                        + (f"**{ef / by['Save']:.0f} months**" if by["Save"] > 0 else "**forever** (nothing saved)"))
+            if gap < 0:
+                st.error(f"{title} doesn't fit: cut {inr(-gap)} a month, or borrow, or change the offer you accept.")
+    st.markdown("#### Where the dream meets the payslip")
+    long = ed.melt(id_vars=["Item"], value_vars=["Dream ₹", "Real ₹"], var_name="Budget", value_name="₹ a month")
+    long["Budget"] = long["Budget"].str.replace(" ₹", "")
+    ch = alt.Chart(long).mark_bar(cornerRadiusEnd=3).encode(
+        y=alt.Y("Item:N", sort=list(ed["Item"]), title=None), yOffset="Budget:N",
+        x=alt.X("₹ a month:Q", title="₹ a month"),
+        color=alt.Color("Budget:N", scale=alt.Scale(domain=["Dream", "Real"], range=[ORANGE, NAVY]), legend=alt.Legend(orient="top", title=None)),
+        tooltip=["Item", "Budget", alt.Tooltip("₹ a month:Q", format=",")]).properties(height=34 * len(ed))
+    st.altair_chart(ch, width="stretch")
+    tot_d, tot_r = ed["Dream ₹"].sum(), ed["Real ₹"].sum()
+    cut = (ed["Dream ₹"] - ed["Real ₹"]).sort_values(ascending=False)
+    top = [ed.loc[i, "Item"] for i in cut.index[:3] if cut[i] > 0]
+    if top:
+        st.info("Biggest cuts from dream to real: " + ", ".join(top) +
+                ". Debrief: which cut hurts most, and which offer design would have saved it?")
+    st.caption("50/30/20 is a rule of thumb, not a law: with an education loan, needs often run above 50% in year one.")
 
 # ---------- score ----------
 QUESTIONS = ["Can I pay my EMI and rent every month from the in-hand alone?",
