@@ -1,6 +1,7 @@
 """Day One Offer: role play lab (Personal Finance, PGP HR).
 Committees design an ₹18 lakh CTC offer; joinees copy the offer letter line by line,
 see their real monthly take-home, apply life events and score every offer.
+The Brief tab holds the company story, committee roles and persona cards; the instructor releases the life events.
 Includes the Smart Budget tracker: savings goal, expense ratio, 50/30/20 check, insights, health and alignment scores.
 Run:  streamlit run app.py
 """
@@ -31,6 +32,10 @@ h1,h2,h3{{color:{NAVY}}}
 .stk div{{padding:4px}} .lock{{filter:grayscale(1);opacity:.35}}
 .lvl{{background:{NAVY};color:#fff;border-radius:12px;padding:10px 12px;margin-bottom:8px}}
 .lvl b{{font-size:20px;display:block}}
+[data-testid="stMetricValue"],[data-testid="stMetricValue"] *{{font-size:1.45rem;white-space:normal;overflow:visible;text-overflow:clip}}
+[data-testid="stCheckbox"] label *{{white-space:normal;overflow:visible;text-overflow:clip}}
+.card{{border:1px solid #d5daea;border-top:5px solid var(--c);border-radius:10px;padding:12px 16px;margin-bottom:14px}}
+.card h4{{margin:0 0 6px;padding:0;color:var(--c);font-size:1.15rem}} .card p{{margin:4px 0;font-size:15px}}
 .foot{{text-align:center;color:#566086;font-size:13px;padding:24px 0 8px;border-top:1px solid #e3e6f2;margin-top:30px}}
 </style>""", unsafe_allow_html=True)
 CREDIT = "Designed by Dr. Shalini Velappan, IIM Tiruchirappalli · LiFin Labs (lifinlab.com)"
@@ -136,7 +141,7 @@ BOARD = class_board()
 
 def room_data(code):
     with BOARD["lock"]:
-        return BOARD["rooms"].setdefault(code, {"offers": {}, "scores": {}, "xp": {}, "subs": {}, "created": datetime.now()})
+        return BOARD["rooms"].setdefault(code, {"offers": {}, "scores": {}, "xp": {}, "subs": {}, "events": False, "created": datetime.now()})
 
 
 with st.sidebar:
@@ -157,7 +162,80 @@ st.write("Vettri Consumer Tech is hiring 12 HR Management Trainees with an ₹18
          "Committees design the offer. Joinees find out what it puts in the bank, and decide which offer wins.")
 st.markdown('<div class="strip">Comp and Ben asks what the offer costs. Personal Finance asks what it pays.</div>', unsafe_allow_html=True)
 
-tab_c, tab_j, tab_b, tab_s, tab_r, tab_p, tab_m, tab_t, tab_i = st.tabs(["Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Reflect and submit", "My budget today", "My first salary", "Terms", "Instructor"])
+tab_a, tab_c, tab_j, tab_b, tab_s, tab_r, tab_p, tab_m, tab_t, tab_i = st.tabs(["Brief", "Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Reflect and submit", "My budget today", "My first salary", "Terms", "Instructor"])
+
+# ---------- brief ----------
+ROLES = [("CFO", NAVY, "More variable pay; a retention bonus or ESOPs; a small joining bonus.", "Fixed CTC no higher than the rules require.",
+          "Every rupee of fixed pay is paid even in a bad year. Variable pay is paid only when we win.", "Can I budget on a bonus that may not come?"),
+         ("Payroll Head", TEAL, "Basic at least 50% of fixed CTC; correct PF, gratuity and tax. You tell the room the monthly in-hand.", "Any rule broken: you must stop the committee.",
+          "Before we agree on anything, here's what that design puts in the bank each month.", "Why is the bank credit so much smaller than CTC ÷ 12?"),
+         ("Campus and Retention Head", ORANGE, "A big headline; a joining bonus with a clawback; pay that comes after 24 months.", "The headline must stay ₹18 lakh.",
+          "Rivals are offering ₹20 lakh headlines. And last year 35% left; a clawback keeps them for a year.", "What does leaving at month 10 cost me?")]
+CARDS = {  # persona key: (colour, life, money facts, what you push for, your line)
+    "Kavin, 25 · fresher": (NAVY, "From Madurai; first in his family at an IIM.",
+                            "Education loan of ₹20 lakh: EMI about ₹25,900 from month 7. Sends ₹10,000 a month home. Rent ₹25,000.",
+                            "The biggest steady monthly pay, and no clawback trap.", "My EMI starts in month seven whether or not the bonus comes."),
+    "Fathima, 28 · ex-HR executive": (TEAL, "Joined IIM after 3 years in HR; wants a long career at Vettri.",
+                                      "₹4 lakh of savings, no loan. Rent ₹20,000. Comfortable with some risk.",
+                                      "A retention bonus or ESOPs; happy to trade some fixed pay for them.", "I've had a salary before. I'll stay if staying pays."),
+    "Rohan, 24 · fresher": (ORANGE, "Parents paid the fees. Loves travel; a startup's HR head is already calling.",
+                            "No education loan. Wants a car (EMI ₹15,000 a month) and two trips a year. Rent ₹20,000. May leave in 12–18 months.",
+                            "Maximum cash now: a big joining bonus, PF capped and no clawback.", "A joining bonus I have to give back isn't a bonus. It's a loan."),
+    "Sowmya, 29 · married": (BROWN, "Spouse works. Planning to buy a flat in two years; wants family security.",
+                             "The bank lends on her fixed salary only. Her share of rent is ₹15,000; she sets aside ₹30,000 a month for the flat. Needs good health cover for the family.",
+                             "High fixed pay, full PF and gratuity; less interested in ESOPs.", "The bank doesn't count ESOPs or bonuses. Only fixed pay gets me the home loan."),
+}
+
+
+def card(title, colour, lines):
+    st.markdown(f'<div class="card" style="--c:{colour}"><h4>{title}</h4>' + "".join(f"<p><b>{a}:</b> {b}</p>" for a, b in lines) + "</div>", unsafe_allow_html=True)
+
+
+def play_persona(name):
+    st.session_state["j_per"] = name
+
+
+with tab_a:
+    st.subheader("The company: Vettri Consumer Tech")
+    st.write("Vettri (a fictional company in Bengaluru) wants a Day One slot on campus for **12 HR Management Trainees**, who will rotate through "
+             "talent acquisition, compensation and benefits, and HR business partnering. The placement report needs a headline CTC of **₹18 lakh**.")
+    st.write("Last year **35% of campus hires left within 18 months**, many to startups. In exit interviews they said the monthly salary felt nothing like the CTC. "
+             "The CEO's brief: win the slot, keep people for at least two years, and be honest.")
+    side = st.radio("Which side are you on?", ["Joinee: I live on the offer", "Committee: I design the offer"], horizontal=True, key="a_side")
+    if side.startswith("Joinee"):
+        who_a = st.selectbox("Your persona (your instructor assigns it)", list(CARDS) + ["Show all four"], key="a_per")
+        shown = list(CARDS) if who_a == "Show all four" else [who_a]
+        cs = st.columns(2) if len(shown) > 1 else [st.container()]
+        for n, name in enumerate(shown):
+            col, life, facts, push, says = CARDS[name]
+            with cs[n % len(cs)]:
+                card(name, col, [("Your life", life), ("Your money", facts), ("You push for", push), ("You might say", f"“{says}”")])
+        if len(shown) == 1:
+            st.button(f"Play as {who_a.split(',')[0]} in the Joinee tab", type="primary", on_click=play_persona, args=(who_a,), key="a_play")
+            if st.session_state.get("j_per", list(CARDS)[0]) == who_a:
+                st.caption(f"The Joinee tab is set to {who_a.split(',')[0]}. Go there and write your guess first.")
+        st.markdown("**Stay in character:** answer every question as your persona would. Same offer, four different lives.")
+    else:
+        for col, (name, colour, argue, red, says, asks) in zip(st.columns(3), ROLES):
+            with col:
+                card(name, colour, [("You argue for", argue), ("Your red line", red), ("You might say", f"“{says}”"), ("What the joinee must ask", asks)])
+        st.markdown("**Argue from your role, not from your own preference.** The committee designs, but the joinees' budgets decide which offer wins.")
+        st.markdown("#### Rules every package must follow")
+        st.dataframe(pd.DataFrame([("Headline CTC", "Exactly ₹18 lakh, shown in four buckets: fixed, variable, one-time, long-term"),
+                                   ("Fixed CTC", "At least 65% of the headline (₹11.7 lakh)"),
+                                   ("Basic", "At least 50% of fixed CTC (the labour codes' wage rule, simplified)"),
+                                   ("Employer PF", "12% of Basic; may be capped at ₹3,000 a month"),
+                                   ("Gratuity", "4.81% of Basic: in the CTC, paid only after 5 years"),
+                                   ("Variable pay", "0–20% of fixed CTC, paid next April"),
+                                   ("One-time", "Joining bonus up to ₹2 lakh (clawback optional); relocation up to ₹75,000"),
+                                   ("Long-term", "ESOPs (vest over 4 years) and/or a retention bonus after 24 months")], columns=["Rule", "Detail"]), hide_index=True, width="stretch")
+    st.markdown("#### How the role play runs")
+    st.table(pd.DataFrame([("1 · Design and dream", "10 min", "Committee tab: design the offer", "Joinee tab: write your guess. Budget tab: plan your dream budget"),
+                               ("2 · The offer call", "8 min", "Publish, then explain the offer in one minute", "Load the offer and check every line"),
+                               ("3 · Life happens", "10 min", "Which part of your design caused this?", "Life events unlock in the Joinee tab: cope, cut, borrow, stay or switch"),
+                               ("4 · Negotiation", "7 min", "Accept or reject, give a reason, republish", "Make one request"),
+                               ("Score and reveal", "12 min", "Watch the leaderboard", "Score tab: score every offer, then submit")],
+                              columns=["Round", "Time", "Committees", "Joinees"]).set_index("Round"))
 
 # ---------- committee ----------
 with tab_c:
@@ -295,10 +373,22 @@ with tab_j:
         oth = a.number_input("Other fixed monthly commitments (₹)", 0, 5_00_000, oth0, 500, key=f"j_oth_{persona}")
         payout = b.number_input("Variable pay actually paid (%)", 0, 150, 100, 10, key="j_pay") / 100
         st.markdown("**Step 3 · Life happens**")
-        ev_bad = st.checkbox("Bad year: variable pay comes in at 60%", key="e_bad")
-        ev_mum = st.checkbox("Posting: Mumbai, not Bengaluru. Rent +₹15,000 a month", key="e_mum")
-        ev_loan = st.checkbox("Loan reset: education loan rate 9.5% → 10.5%. EMI +₹1,100 a month (Kavin)", key="e_loan")
-        ev_sw = st.checkbox("Month-10 call: you switch jobs. Clawback applies; no retention bonus or ESOPs", key="e_sw")
+        ev_open = room_data(room)["events"] if room else True  # without a room (self-study) the events are always open
+        if room:
+            @st.fragment(run_every=5)
+            def watch_events(seen):
+                if room_data(room)["events"] != seen:
+                    st.rerun(scope="app")
+                st.caption("Life events are open: tick each one as your instructor reads it." if seen else
+                           "🔒 Life events unlock in Round 3, when your instructor releases them.")
+
+            watch_events(ev_open)
+        ev_bad = st.checkbox("Bad year: variable pay comes in at 60%", key="e_bad", disabled=not ev_open) and ev_open
+        ev_mum = st.checkbox("Posting: Mumbai, not Bengaluru. Rent +₹15,000 a month", key="e_mum", disabled=not ev_open) and ev_open
+        ev_loan = st.checkbox("Loan reset: education loan rate 9.5% → 10.5%. EMI +₹1,100 a month (Kavin)", key="e_loan", disabled=not ev_open) and ev_open
+        ev_sw = st.checkbox("Month-10 call: a startup offers 30% more and you switch. Clawback applies; no retention bonus or ESOPs", key="e_sw", disabled=not ev_open) and ev_open
+        if ev_open:
+            st.caption("Two more to discuss: the bonus tax cliff shows by itself on this tab, and the juniors will ask, “What was your CTC?”")
     with right:
         if ev_bad:
             payout = min(payout, .6)
@@ -325,16 +415,16 @@ with tab_j:
         if ev_sw:
             bt = 0
             claw_amt = q["J"] if q["C"] >= 10 else 0
-            cash1, bonus_net, lbl = q["inh"] * 10 + q["J"] - claw_amt, None, "Cash from Vettri in 10 months"
+            cash1, bonus_net, lbl = q["inh"] * 10 + q["J"] - claw_amt, None, "10-month cash"
         else:
             vb, tj, tv = bonus_tax(q, payout, start)
             bt = tj + tv
             v_net = q["V"] * payout - tv if april_month(start) >= 6 else 0  # variable pay reaches year one only then
-            bonus_net, cash1, lbl = vb - bt, q["inh"] * 12 + q["J"] - tj + v_net, "Year-one cash from Vettri"
+            bonus_net, cash1, lbl = vb - bt, q["inh"] * 12 + q["J"] - tj + v_net, "Year-one cash"
         k1, k2, k3 = st.columns(3)
         k1.metric("Monthly in-hand", inr(q["inh"]))
-        k2.metric("Bonuses after the tax they trigger", "—" if bonus_net is None else inr(bonus_net))
-        k3.metric(lbl, inr(cash1))
+        k2.metric("Bonuses after tax", "—" if bonus_net is None else inr(bonus_net))
+        k3.metric(lbl, inr(cash1), help="All the cash Vettri pays you in this period: salary and bonuses after tax. Relocation is left out because it repays a cost.")
         if guess:
             st.markdown(f"**Your guess: {inr(guess)} a month. Real in-hand: {inr(q['inh'])}. Gap: {inr(guess - q['inh'])} a month.**")
         else:
@@ -479,7 +569,7 @@ def budget_ui(key, dream_inc, real_inc, fixed, dream_label, real_label):
             sav = max(0, inc - by["Need"] - by["Want"])  # what is really left to save
             ef = 6 * by["Need"]
             ef_m = ef / by["Save"] if by["Save"] > 0 else float("inf")
-            st.markdown(f"- EMIs take **{emi_share:.0f}%** of income" + (" (lenders get uneasy above about 40–50%)" if emi_share > 40 else ""))
+            st.markdown(f"- EMIs take **{emi_share:.0f}%** of income" + (" (above the safe limit of 40%; lenders may allow up to 50%)" if emi_share > 40 else ""))
             st.markdown(f"- Savings rate: **{sav / inc * 100:.0f}%** of income" if inc else "- Savings rate: –")
             st.markdown(f"- Six-month emergency fund: **{inr(ef)}**; at {inr(by['Save'])} saved a month that takes "
                         + (f"**{ef_m:.0f} months**" if by["Save"] > 0 else "**forever** (nothing saved)"))
@@ -734,6 +824,8 @@ with tab_t:
                                    "with marginal relief just above ₹12 lakh. Standard deduction ₹75,000; 4% cess. "
                                    "Each bonus counts in the tax year (April to March) in which it is paid."),
              ("PF cap", "PF is 12% of Basic. An employer may limit it to the ₹25,000 monthly wage ceiling (since 17 September 2026): ₹3,000 a month from each side."),
+             ("EMI limit", "Keep all EMIs within 40% of take-home. A lender may allow up to 50%, but that is their limit, not a safe target."),
+             ("Emergency fund", "3–6 months of essentials (needs, including rent and EMIs), easy to withdraw. This app plans for 6."),
              ("Expense-to-income ratio", "Needs + wants ÷ income. Up to 70% healthy, 70–85% watch, above 85% high risk."),
              ("Financial health score", "Out of 100: savings (40), expense ratio (30) and the 50/30/20 rule (30)."),
              ("CTC–budget alignment", "How easily your monthly in-hand carries your needs: 100 if they take up to 50% of it, 80 up to 70%, 50 up to 90%, otherwise 20."),
@@ -853,6 +945,14 @@ with tab_i:
         else:
             ir = st.selectbox("Room", rooms, index=rooms.index(room) if room in rooms else 0, key="i_room")
 
+            def release_events():
+                with BOARD["lock"]:
+                    room_data(ir)["events"] = st.session_state[f"i_ev_{ir}"]
+
+            st.toggle("Release life events", value=room_data(ir)["events"], key=f"i_ev_{ir}", on_change=release_events,
+                      help="Switch on at the start of Round 3. The events unlock on every joinee's screen in this room within a few seconds.")
+            st.caption(f"Room {ir}: life events are " + ("open to joinees." if room_data(ir)["events"] else "locked until you switch this on."))
+
             @st.fragment(run_every=10)
             def live_panel():
                 rd = room_data(ir)
@@ -893,9 +993,10 @@ with tab_i:
                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="i_dl")
 
             live_panel()
-            if st.button(f"Clear room {ir}", key="i_clear", help="Removes this room's offers, scores and XP from memory."):
+            if st.button(f"Clear room {ir}", key="i_clear", help="Removes this room's offers, scores and XP from memory, and locks the life events again."):
                 with BOARD["lock"]:
                     BOARD["rooms"].pop(ir, None)
+                st.session_state.pop(f"i_ev_{ir}", None)
                 st.rerun()
         st.caption("Data lives only in the app's memory and empties when the app restarts. Download the class record before you leave.")
 
