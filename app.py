@@ -1,6 +1,7 @@
 """Day One Offer: role play lab (Personal Finance, PGP HR).
 Committees design an ₹18 lakh CTC offer; joinees copy the offer letter line by line,
 see their real monthly take-home, apply life events and score every offer.
+Includes the Smart Budget tracker: savings goal, expense ratio, 50/30/20 check, insights, health and alignment scores.
 Run:  streamlit run app.py
 """
 import io
@@ -12,6 +13,8 @@ import pandas as pd
 import streamlit as st
 
 HEAD, PT, SD = 18_00_000, 2_500, 75_000
+PF_CAP = 36_000  # 12% of the ₹25,000 monthly wage ceiling (in force since 17 Sep 2026) x 12 months
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 NAVY, ORANGE, RED, GREEN, TEAL, BROWN = "#213a8f", "#e3681b", "#c0392b", "#1d7a46", "#1f8a8a", "#8a5a2b"
 
 st.set_page_config(page_title="Day One Offer role play", layout="wide")
@@ -52,7 +55,7 @@ def income_tax(income):
 
 
 def build(o, special=None):
-    pf = min(21_600, o["B"] * .12) if o["pf"] == "cap" else o["B"] * .12
+    pf = min(PF_CAP, o["B"] * .12) if o["pf"] == "cap" else o["B"] * .12
     gr = int(o["B"] * .0481)
     S = special if special is not None else HEAD - (o["B"] + o["H"] + pf + gr + o["V"] + o["J"] + o["R"] + o["T"] + o["E"])
     F = o["B"] + o["H"] + S + pf + gr
@@ -63,9 +66,24 @@ def build(o, special=None):
     return dict(o, pf=pf, gr=gr, S=S, F=F, cash=cash, tf=tf, inh=inh, head=head)
 
 
-def bonus_tax(p, payout):
-    vb = p["V"] * payout + p["J"]
-    return vb, income_tax(p["cash"] + vb) - p["tf"]
+def split_bonus_tax(cash, joining, variable, joined):
+    """Extra tax on each bonus, in the tax year (Apr-Mar) in which it is paid.
+    Joining bonus: the year of joining, when only part of the year's salary is earned.
+    Variable pay: next April, on top of a full year's salary."""
+    months = 12 - (MONTHS.index(joined) - 3) % 12  # months worked in the first tax year: Apr 12, Jul 9, Mar 1
+    first = cash * months / 12
+    return (income_tax(first + joining) - income_tax(first), income_tax(cash + variable) - income_tax(cash))
+
+
+def bonus_tax(p, payout, joined):
+    """Returns total bonuses, tax on the joining bonus, tax on the variable pay."""
+    tj, tv = split_bonus_tax(p["cash"], p["J"], p["V"] * payout, joined)
+    return p["V"] * payout + p["J"], tj, tv
+
+
+def april_month(joined):
+    """Month of employment in which the next April falls (Jul joiner: 10)."""
+    return (3 - MONTHS.index(joined)) % 12 + 1
 
 
 def format_inr(n):
@@ -92,7 +110,7 @@ def offer_inputs(prefix, defaults):
     o = {}
     o["B"] = c1.number_input("Basic", 0, HEAD, defaults["B"], 5000, key=prefix + "B")
     o["H"] = c2.number_input("HRA", 0, HEAD, defaults["H"], 5000, key=prefix + "H")
-    o["pf"] = c1.selectbox("Employer PF", ["full", "cap"], format_func=lambda x: "12% of Basic (full)" if x == "full" else "Capped at ₹1,800 a month", key=prefix + "pf")
+    o["pf"] = c1.selectbox("Employer PF", ["full", "cap"], format_func=lambda x: "12% of Basic (full)" if x == "full" else "Capped at ₹3,000 a month", key=prefix + "pf")
     o["V"] = c2.number_input("Variable pay (target, paid next April)", 0, HEAD, defaults["V"], 5000, key=prefix + "V")
     o["J"] = c1.number_input("Joining bonus", 0, HEAD, defaults["J"], 5000, key=prefix + "J")
     o["C"] = c2.selectbox("Clawback if the joinee leaves within", [0, 6, 12], index=2, format_func=lambda m: "No clawback" if m == 0 else f"{m} months", key=prefix + "C")
@@ -129,6 +147,8 @@ with st.sidebar:
         st.caption(f"Connected to room {room}" + (f" as {group}" if group else " · add your group name to submit scores"))
     else:
         st.caption("Enter the room code to publish offers, load offers and see the class leaderboard.")
+    start = st.selectbox("Joining month", MONTHS, index=6, key="cal_start",
+                         help="Decides which tax year the joining bonus falls in, and when April's variable pay arrives.")
     st.divider()
 
 st.title("Day One Offer · role play lab")
@@ -137,7 +157,7 @@ st.write("Vettri Consumer Tech is hiring 12 HR Management Trainees with an ₹18
          "Committees design the offer. Joinees find out what it puts in the bank, and decide which offer wins.")
 st.markdown('<div class="strip">Comp and Ben asks what the offer costs. Personal Finance asks what it pays.</div>', unsafe_allow_html=True)
 
-tab_c, tab_j, tab_b, tab_s, tab_r, tab_m, tab_t, tab_i = st.tabs(["Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Reflect and submit", "My first salary", "Terms", "Instructor"])
+tab_c, tab_j, tab_b, tab_s, tab_r, tab_p, tab_m, tab_t, tab_i = st.tabs(["Committee: design", "Joinee: live on it", "Budget", "Score the offers", "Reflect and submit", "My budget today", "My first salary", "Terms", "Instructor"])
 
 # ---------- committee ----------
 with tab_c:
@@ -162,7 +182,8 @@ with tab_c:
         bad = not all(r[0] for r in rules)
     with right:
         st.subheader("Payroll Head: what this design pays")
-        vb, bt = bonus_tax(p, 1)
+        vb, tj, tv = bonus_tax(p, 1, start)
+        bt = tj + tv
         k1, k2, k3 = st.columns(3)
         k1.metric("Monthly in-hand", inr(p["inh"]))
         k2.metric("Tax on fixed pay (year)", inr(p["tf"]))
@@ -190,7 +211,7 @@ with tab_c:
             if st.button(f"Publish Committee {cno}'s offer to room {room or '…'}", type="primary", disabled=not room, key="pub"):
                 rd = room_data(room)
                 with BOARD["lock"]:
-                    rd["offers"][cno] = {k: p[k] for k in ("B", "H", "pf", "V", "J", "C", "R", "T", "E", "S", "F", "inh")} | {"time": datetime.now()}
+                    rd["offers"][cno] = {k: p[k] for k in ("B", "H", "pf", "V", "J", "C", "R", "T", "E", "S", "F", "inh")} | {"pf": o["pf"], "time": datetime.now()}
                 st.success(f"Published. Joinees can now load Committee {cno}'s offer.")
         st.subheader("One-minute offer call")
         claw = f", repayable in full if you leave within {p['C']} months" if p["C"] else ""
@@ -199,7 +220,8 @@ with tab_c:
                  (f", professional tax and {inr(p['tf'] / 12)} of income tax." if p["tf"] else
                   " and professional tax; no income tax, because your taxable fixed pay is under ₹12 lakh.")]
         if p["V"]:
-            lines.append(f"Next April, if targets are met: variable pay of up to {inr(p['V'])}.")
+            lines.append(f"Next April, if targets are met: variable pay of up to {inr(p['V'])}" +
+                         (f", less about {inr(tv)} of tax, because it comes on top of a full year's salary." if tv > 0 else "."))
         if p["J"] or p["R"]:
             parts = []
             if p["J"]:
@@ -207,7 +229,8 @@ with tab_c:
             if p["R"]:
                 parts.append(f"{inr(p['R'])} towards your move")
             lines.append("One-time: " + ", and ".join(parts) + "." +
-                         (f" When bonuses arrive, your income crosses ₹12 lakh and about {inr(bt)} goes in tax." if bt > 0 else ""))
+                         (f" About {inr(tj)} of the joining bonus goes in tax." if tj > 0 else
+                          " The joining bonus adds no tax, because you work only part of that tax year." if p["J"] and start != "Apr" else ""))
         if p["T"] or p["E"]:
             parts = []
             if p["T"]:
@@ -300,11 +323,14 @@ with tab_j:
             html += f'<div class="row" style="{bold}"><span>{t}</span><div><div class="bar" style="width:{w}%;background:{c}"></div></div><span style="text-align:right">{inr(v)}</span></div>'
         st.markdown(html, unsafe_allow_html=True)
         if ev_sw:
+            bt = 0
             claw_amt = q["J"] if q["C"] >= 10 else 0
             cash1, bonus_net, lbl = q["inh"] * 10 + q["J"] - claw_amt, None, "Cash from Vettri in 10 months"
         else:
-            vb, bt = bonus_tax(q, payout)
-            bonus_net, cash1, lbl = vb - bt, q["inh"] * 12 + vb - bt, "Year-one cash from Vettri"
+            vb, tj, tv = bonus_tax(q, payout, start)
+            bt = tj + tv
+            v_net = q["V"] * payout - tv if april_month(start) >= 6 else 0  # variable pay reaches year one only then
+            bonus_net, cash1, lbl = vb - bt, q["inh"] * 12 + q["J"] - tj + v_net, "Year-one cash from Vettri"
         k1, k2, k3 = st.columns(3)
         k1.metric("Monthly in-hand", inr(q["inh"]))
         k2.metric("Bonuses after the tax they trigger", "—" if bonus_net is None else inr(bonus_net))
@@ -314,10 +340,13 @@ with tab_j:
         else:
             st.markdown("**Write your guess in Step 1 to see the gap.**")
         if not ev_sw and bt > 0:
-            st.info(f"Bonus tax cliff: {inr(vb)} of bonuses this year push income past ₹12 lakh, and {inr(bt)} goes in tax.")
+            st.info("Bonus tax: " + " ".join(
+                ([f"the joining bonus ({start}) costs {inr(tj)} in tax."] if tj > 0 else [f"the joining bonus ({start}) adds no tax."] if q["J"] else [])
+                + ([f"April's variable pay of {inr(q['V'] * payout)} costs {inr(tv)}, because it lands on top of a full year's salary."] if tv > 0 else [])))
         if ev_sw:
             st.warning(f"You leave at month 10: {'the joining bonus of ' + inr(q['J']) + ' must be repaid. ' if q['C'] >= 10 and q['J'] else ''}"
                        "No variable pay, no retention bonus, no ESOPs.")
+        st.caption("Monthly in-hand assumes a full tax year of salary. If you join mid-year and your fixed pay is taxable, less tax is deducted until March.")
         if ev_loan and not persona.startswith("Kavin"):
             st.caption("Loan reset affects only Kavin.")
         if left_m < 0:
@@ -332,6 +361,93 @@ LINES = [  # (item, type, dream default, real default); fixed commitments are pa
     ("Eating out and shopping", "Want", 18_000, 6_000), ("Travel and weekends", "Want", 15_000, 4_000),
     ("Subscriptions and gadgets", "Want", 5_000, 1_500),
     ("Emergency fund", "Save", 10_000, 5_000), ("SIP / investments", "Save", 15_000, 5_000)]
+
+
+def health_score(savings_rate, expense_ratio, needs_pct, wants_pct):
+    """0-100: savings (40) + expense ratio (30) + 50/30/20 (30)."""
+    score = min(max(savings_rate, 0) / 20 * 40, 40)
+    score += 30 if expense_ratio <= 70 else 15 if expense_ratio <= 85 else 5
+    score += 10 * ((needs_pct <= 50) + (wants_pct <= 30) + (savings_rate >= 20))
+    return min(round(score), 100)
+
+
+def alignment_score(take_home, essentials):
+    """0-100: how comfortably the monthly in-hand carries the essentials."""
+    if take_home <= 0:
+        return 0
+    x = essentials / take_home
+    return 100 if x <= .5 else 80 if x <= .7 else 50 if x <= .9 else 20
+
+
+def health_ui(key, income, needs, wants, period="month", align=True):
+    """Budget health check: summary, expense ratio, savings goal, 50/30/20, scores and insights. Returns the figures."""
+    spend = needs + wants
+    savings = income - spend
+    goal = st.number_input(f"Savings goal (₹ a {period})", 0, 10**8, 0, 500 if period == "month" else 5000, key=key + "_goal")
+    res = dict(income=income, spend=spend, savings=savings, goal=goal, ratio=0, savings_rate=0, needs_pct=0, wants_pct=0, health=None, align=None)
+    if income <= 0 or spend <= 0:
+        st.info("Enter your income and expenses to see your budget health.")
+        return res
+    ratio, sr, n_pct, w_pct = (x / income * 100 for x in (spend, savings, needs, wants))
+    res.update(ratio=ratio, savings_rate=sr, needs_pct=n_pct, wants_pct=w_pct, health=health_score(sr, ratio, n_pct, w_pct),
+               align=alignment_score(income, needs) if align else None)
+    k = st.columns(5 if align else 4)
+    k[0].metric("Income", inr(income))
+    k[1].metric("Expenses", inr(spend))
+    k[2].metric("Left to save", inr(savings))
+    k[3].metric("Financial health score", f"{res['health']} / 100", help="Savings 40 points, expense ratio 30, 50/30/20 rule 30.")
+    if align:
+        k[4].metric("CTC–budget alignment", f"{res['align']} / 100", help="80–100: comfortable. 50–79: tight but manageable. Below 50: structurally stressful.")
+    a, b = st.columns(2, gap="large")
+    with a:
+        st.markdown("**Expense-to-income ratio**")
+        st.progress(min(ratio / 100, 1.0))
+        if ratio <= 70:
+            st.success(f"Spending {ratio:.1f}% of income: healthy")
+        elif ratio <= 85:
+            st.warning(f"Spending {ratio:.1f}% of income: monitor closely")
+        else:
+            st.error(f"Spending {ratio:.1f}% of income: high risk")
+    with b:
+        st.markdown("**Savings goal tracker**")
+        if goal:
+            pr = max(0.0, min(savings / goal, 1.0))
+            st.progress(pr)
+            if pr >= 1:
+                st.success("Savings goal achieved!")
+            elif pr >= .5:
+                st.warning(f"{pr:.0%} of the way: {inr(goal - savings)} more to find")
+            else:
+                st.error(f"Behind target: {inr(goal - savings)} more to find")
+        else:
+            st.info("Set a savings goal to track your progress.")
+    st.markdown("**50/30/20 check:** " + " · ".join(
+        f'<span class="{"ok" if ok else "no"}">{"✓" if ok else "✗"} {t}</span>' for ok, t in
+        [(n_pct <= 50, f"Needs {n_pct:.1f}% (up to 50%)"), (w_pct <= 30, f"Wants {w_pct:.1f}% (up to 30%)"), (sr >= 20, f"Savings {sr:.1f}% (at least 20%)")]),
+        unsafe_allow_html=True)
+    tips = []
+    if savings < 0:
+        tips.append("You spend more than you earn: the gap has to come from savings or borrowing.")
+    if ratio > 85:
+        tips.append("A high expense-to-income ratio leaves little room for a shock.")
+    if sr < 20:
+        tips.append("Savings are below the recommended 20%.")
+    if w_pct > 30:
+        tips.append("Lifestyle spending is above the 30% guideline.")
+    if n_pct > 50:
+        tips.append("Essentials take more than half your income: look at rent and EMIs first.")
+    st.markdown("**Smart budget insights**\n" + "\n".join("- " + t for t in tips or ["Your budget is balanced and in line with the benchmarks."]))
+    return res
+
+
+def health_sheet(h, period="month"):
+    """The health check as a table for the Excel downloads."""
+    v = lambda x: "–" if x is None else x
+    return pd.DataFrame([(f"Income (₹ a {period})", round(h["income"])), (f"Expenses (₹ a {period})", round(h["spend"])), (f"Left to save (₹ a {period})", round(h["savings"])),
+                         (f"Savings goal (₹ a {period})", h["goal"]), ("Expense-to-income ratio (%)", round(h["ratio"], 1)),
+                         ("Needs (%, guide up to 50)", round(h["needs_pct"], 1)), ("Wants (%, guide up to 30)", round(h["wants_pct"], 1)),
+                         ("Savings (%, guide at least 20)", round(h["savings_rate"], 1)), ("Financial health score (0–100)", v(h["health"])),
+                         ("CTC–budget alignment score (0–100)", v(h["align"]))], columns=["Measure", "Value"])
 
 
 def budget_ui(key, dream_inc, real_inc, fixed, dream_label, real_label):
@@ -360,7 +476,7 @@ def budget_ui(key, dream_inc, real_inc, fixed, dream_label, real_label):
                                        "% of income": [f"{v:.0f}%" for v in share], "50/30/20 guide": ["50%", "30%", "20%"]}),
                          hide_index=True, width="stretch")
             emi_share = (ed.loc[ed["Item"] == "EMIs", col].sum() / inc * 100) if inc else 0
-            sav = by["Save"] + max(gap, 0)
+            sav = max(0, inc - by["Need"] - by["Want"])  # what is really left to save
             ef = 6 * by["Need"]
             ef_m = ef / by["Save"] if by["Save"] > 0 else float("inf")
             st.markdown(f"- EMIs take **{emi_share:.0f}%** of income" + (" (lenders get uneasy above about 40–50%)" if emi_share > 40 else ""))
@@ -385,7 +501,10 @@ def budget_ui(key, dream_inc, real_inc, fixed, dream_label, real_label):
     if top:
         st.info("Biggest cuts from dream to real: " + ", ".join(top) + ". Which cut hurts most, and what would have saved it?")
     st.caption("50/30/20 is a rule of thumb, not a law: with an education loan, needs often run above 50% in year one.")
-    return ed, stats["Real budget"]
+    st.markdown("#### Budget health check (real budget)")
+    real = stats["Real budget"]
+    real["health"] = health_ui(key, real_inc, float(real["needs"]), float(real["wants"]))
+    return ed, real
 
 
 with tab_b:
@@ -399,11 +518,9 @@ with tab_b:
 
     # ----- year-one cash calendar -----
     st.markdown("#### Year one, month by month: when does the money actually arrive?")
-    MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    start = st.selectbox("Joining month", MONTHS, index=6, key="cal_start")
+    st.caption(f"Joining month: {start} (change it in the sidebar)")
     s0 = MONTHS.index(start)
-    vb_y, bt_y = bonus_tax(q, 0 if ev_sw else payout)
-    share = (bt_y / vb_y) if vb_y else 0
+    _, tj_y, tv_y = bonus_tax(q, 0 if ev_sw else payout, start)
     living = float(bud_rp.loc[~bud_rp["Item"].isin(["Rent", "EMIs", "Other fixed commitments"]) & (bud_rp["Type"] != "Save"), "Real ₹"].sum())
     saving = float(bud_rp.loc[bud_rp["Type"] == "Save", "Real ₹"].sum())
     emi_start = 7 if persona.startswith("Kavin") else 1
@@ -412,9 +529,9 @@ with tab_b:
         mon = MONTHS[(s0 + m - 1) % 12]
         works = not (ev_sw and m > 10)
         sal = q["inh"] if works else 0
-        jb = q["J"] * (1 - share) if m == 1 else 0
+        jb = q["J"] - tj_y if m == 1 else 0
         reloc = q["R"] if m == 1 else 0
-        var = q["V"] * payout * (1 - share) if (mon == "Apr" and m >= 6 and not (ev_sw and m >= 10)) else 0
+        var = q["V"] * payout - tv_y if (mon == "Apr" and m >= 6 and not (ev_sw and m >= 10)) else 0
         claw = -q["J"] if (ev_sw and m == 10 and q["C"] >= 10) else 0
         emi_m = emi_t if m >= emi_start else 0
         out = rent_t + oth + emi_m + living + (q["R"] if m == 1 else 0) + saving
@@ -432,7 +549,7 @@ with tab_b:
     st.altair_chart((bars + line).properties(height=300), width="stretch")
     st.caption("Bars: what's left each month after rent, EMIs, living costs and your savings plan. Line: running balance. "
                + ("Kavin's EMI starts in month 7. " if persona.startswith("Kavin") else "")
-               + "Variable pay arrives only in April; the joining bonus comes in month 1, both after the extra tax they trigger. Relocation reimburses a cost you pay.")
+               + "Variable pay arrives only in April; the joining bonus comes in month 1, each after the extra tax it triggers in its own tax year. Relocation reimburses a cost you pay.")
     worst = cal_df.loc[cal_df["Running balance"].idxmin()]
     if worst["Running balance"] < 0:
         st.error(f"Cash runs out in {worst['Month'][3:]} (month {int(worst['Month'][:2])}): the running balance falls to {inr(worst['Running balance'])}. What will you change?")
@@ -511,6 +628,42 @@ def to_xlsx(sheets):
 
 done = sum(len(str(st.session_state.get(f"r_{n}", "")).strip().split()) >= 15 for n in range(1, len(REFLECT) + 1))
 
+# ---------- my budget today (Smart Budget tracker) ----------
+MY_LINES = [("Housing (rent / EMI)", "Need"), ("Food", "Need"), ("Transport", "Need"), ("Utilities", "Need"),
+            ("Lifestyle and entertainment", "Want"), ("Others", "Want")]
+MY_REFLECT = ["What surprised you most about your spending?", "Name one expense you would reduce next month.",
+              "What does the 50/30/20 rule show about your budget?", "Which one financial habit do you want to change?",
+              "Your one-line insight from this exercise"]
+with tab_p:
+    st.subheader("My budget today: your own money, right now")
+    st.write("No offer letter needed. Enter what you receive and spend now, whether it's a salary, a stipend or money from home. "
+             "Nothing is stored: download your sheet before you close the page.")
+    conf0 = st.slider("Before you start: how confident are you about managing your money?", 0, 10, 5, key="p_conf0")
+    period = st.radio("Budget period", ["Monthly", "Yearly"], horizontal=True, key="p_period")
+    per = "month" if period == "Monthly" else "year"
+    p_inc = st.number_input(f"{period} income in hand (₹)", 0, 10**8, 0, 1000, key="p_inc")
+    pc = st.columns(3)
+    p_exp = {n: pc[i % 3].number_input(f"{n} (₹ a {per})", 0, 10**8, 0, 500, key=f"p_x{i}") for i, (n, _) in enumerate(MY_LINES)}
+    st.markdown("#### Budget health check")
+    p_h = health_ui("p", p_inc, sum(p_exp[n] for n, t in MY_LINES if t == "Need"), sum(p_exp[n] for n, t in MY_LINES if t == "Want"), per, align=False)
+    st.markdown("#### Reflect and download")
+    p_ans = [st.text_area(f"{n}. {qq}", key=f"p_r{n}", height=80) for n, qq in enumerate(MY_REFLECT, 1)]
+    conf1 = st.slider("And now: how confident are you about managing your money?", 0, 10, 5, key="p_conf1")
+    a, b = st.columns(2)
+    p_name = a.text_input("Your name", key="p_name").strip()
+    p_course = b.text_input("Course / section", key="p_course").strip()
+    p_tab = pd.DataFrame([(n, t, p_exp[n], round(p_exp[n] / p_inc * 100, 1) if p_inc else 0) for n, t in MY_LINES],
+                         columns=["Category", "Type", f"₹ a {per}", "% of income"])
+    p_refl = pd.DataFrame([("Credit", CREDIT), ("Date", date.today().strftime("%d %b %Y")), ("Name", p_name), ("Course / section", p_course),
+                           ("Confidence before (0–10)", conf0), ("Confidence after (0–10)", conf1)] + list(zip(MY_REFLECT, p_ans)), columns=["Item", "Response"])
+    p_ready = bool(p_name) and p_h["health"] is not None
+    st.download_button("Download my budget sheet (.xlsx)",
+                       to_xlsx({"Budget health": health_sheet(p_h, per).iloc[:-1], "Expenses": p_tab, "Reflection": p_refl}),
+                       file_name=f"{(p_name or 'My').replace(' ', '_')}_Budget.xlsx", type="primary", disabled=not p_ready, key="p_dl",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if not p_ready:
+        st.caption("Enter your name, income and expenses to unlock the download.")
+
 # ---------- my first salary ----------
 with tab_m:
     st.subheader("My first salary: plan your real offer")
@@ -523,13 +676,14 @@ with tab_m:
         mB = st.number_input("Basic", 0, 10**8, 0, 10_000, key="m_B")
         mH = st.number_input("HRA", 0, 10**8, 0, 10_000, key="m_H")
         mS = st.number_input("Special allowance and other fixed allowances", 0, 10**8, 0, 10_000, key="m_S")
-        mPF = st.selectbox("Your PF deduction", ["12% of Basic", "Capped at ₹1,800 a month", "No PF"], key="m_PF")
+        mPF = st.selectbox("Your PF deduction", ["12% of Basic", "Capped at ₹3,000 a month", "No PF"], key="m_PF")
         mPT = st.number_input("Professional tax a year (₹; varies by state, 0 in some)", 0, 10_000, 2_500, 100, key="m_PT")
         mOth = st.number_input("Other monthly payroll deductions (canteen, insurance top-up) ₹", 0, 10**6, 0, 100, key="m_od")
     with b:
         st.markdown("**Not paid every month (annual ₹)**")
         mV = st.number_input("Variable pay / performance bonus (target)", 0, 10**8, 0, 10_000, key="m_V")
         mJ = st.number_input("Joining bonus", 0, 10**8, 0, 10_000, key="m_J")
+        mStart = st.selectbox("Month I join", MONTHS, index=6, key="m_start")
         mL = st.number_input("Long-term pay (retention bonus, ESOP/RSU value)", 0, 10**8, 0, 10_000, key="m_L")
         mEmp = st.number_input("Employer PF + gratuity + other benefits in CTC", 0, 10**8, 0, 10_000, key="m_E")
         st.markdown("**My monthly life (₹)**")
@@ -537,12 +691,12 @@ with tab_m:
         mEmi = st.number_input("EMIs (education loan, vehicle, phone)", 0, 10**7, 0, 500, key="m_emi")
         mFix = st.number_input("Money sent home and other fixed commitments", 0, 10**7, 0, 500, key="m_fix")
     my_cash = mB + mH + mS
-    my_pf = {"12% of Basic": mB * .12, "Capped at ₹1,800 a month": min(21_600, mB * .12), "No PF": 0}[mPF]
+    my_pf = {"12% of Basic": mB * .12, "Capped at ₹3,000 a month": min(PF_CAP, mB * .12), "No PF": 0}[mPF]
     my_tax = income_tax(my_cash)
     my_inh = (my_cash - my_pf - mPT - my_tax) / 12 - mOth
     my_ctc = my_cash + mV + mJ + mL + mEmp
     vbx = mV + mJ
-    my_bt = income_tax(my_cash + vbx) - my_tax
+    my_bt = sum(split_bonus_tax(my_cash, mJ, mV, mStart))
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Your CTC", inr(my_ctc))
     k2.metric("Income tax on fixed pay (year)", inr(my_tax))
@@ -556,10 +710,10 @@ with tab_m:
                                     "What the CTC sounds like (CTC ÷ 12)", "My real monthly in-hand")
         plan = pd.DataFrame([("Credit", CREDIT), ("Date", date.today().strftime("%d %b %Y")), ("CTC", my_ctc), ("Fixed cash salary", my_cash),
                              ("Your PF (year)", round(my_pf)), ("Professional tax (year)", mPT), ("Income tax on fixed pay (year)", round(my_tax)),
-                             ("Monthly in-hand", round(my_inh)), ("Bonuses this year", vbx), ("Extra tax when bonuses arrive", round(my_bt)),
+                             ("Monthly in-hand", round(my_inh)), ("Joining bonus + next April's variable pay", vbx), ("Extra tax when bonuses arrive", round(my_bt)),
                              ("Real budget gap (₹ a month)", round(real_my["gap"])), ("Savings rate (%)", round(real_my["savings_rate"])),
                              ("Six-month emergency fund (₹)", round(real_my["ef"]))], columns=["Item", "Value"])
-        st.download_button("Download my salary plan (.xlsx)", to_xlsx({"My salary": plan, "My budget": bud_my}),
+        st.download_button("Download my salary plan (.xlsx)", to_xlsx({"My salary": plan, "My budget": bud_my, "Budget health": health_sheet(real_my["health"])}),
                            file_name="My_first_salary_plan.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     else:
         real_my = None
@@ -577,7 +731,12 @@ with tab_t:
              ("Monthly in-hand", "(Fixed cash salary − your PF − professional tax − income tax) ÷ 12."),
              ("Spendable income", "Monthly in-hand − EMIs, rent and other fixed commitments."),
              ("The ₹12 lakh line", "New regime, FY 2026-27: no tax if taxable income is ₹12 lakh or less. Cross it and tax applies to the whole income, "
-                                   "with marginal relief just above ₹12 lakh. Standard deduction ₹75,000; 4% cess."),
+                                   "with marginal relief just above ₹12 lakh. Standard deduction ₹75,000; 4% cess. "
+                                   "Each bonus counts in the tax year (April to March) in which it is paid."),
+             ("PF cap", "PF is 12% of Basic. An employer may limit it to the ₹25,000 monthly wage ceiling (since 17 September 2026): ₹3,000 a month from each side."),
+             ("Expense-to-income ratio", "Needs + wants ÷ income. Up to 70% healthy, 70–85% watch, above 85% high risk."),
+             ("Financial health score", "Out of 100: savings (40), expense ratio (30) and the 50/30/20 rule (30)."),
+             ("CTC–budget alignment", "How easily your monthly in-hand carries your needs: 100 if they take up to 50% of it, 80 up to 70%, 50 up to 90%, otherwise 20."),
              ("Wage rule", "Labour codes: Basic (with DA) at least 50% of pay. Here: Basic at least 50% of fixed CTC.")]
     st.dataframe(pd.DataFrame(terms, columns=["Term", "Definition"]), hide_index=True, width="stretch")
     st.caption("Simplified for class: professional tax ₹2,500 a year; gratuity 4.81% of Basic; no other deductions or exemptions.")
@@ -587,7 +746,7 @@ STICKERS = [  # (id, emoji, name, how to earn, earned?)
     ("rules", "🧮", "Rule Keeper", "Design an offer that passes every rule", not bad),
     ("detective", "🔍", "Payslip Detective", "Copy an offer letter that adds up to ₹18 lakh", okS and abs(q["head"] - HEAD) <= 1000),
     ("reality", "🎯", "Reality Check", "Write your guess and face the gap", bool(guess)),
-    ("cliff", "🧗", "Cliff Spotter", "See bonuses cross the ₹12 lakh line", (not ev_sw) and bt > 0),
+    ("cliff", "🧗", "Cliff Spotter", "See a bonus push a tax year past ₹12 lakh", (not ev_sw) and bt > 0),
     ("storm", "⛈️", "Storm Survivor", "Survive 2+ life events without going short", (ev_bad + ev_mum + ev_loan + ev_sw) >= 2 and left_m >= 0),
     ("balance", "⚖️", "Budget Balancer", "Make the real budget fit the in-hand", real_rp["gap"] >= 0),
     ("safety", "🛟", "Safety Net", "Build a 6-month emergency fund within 12 months", real_rp["ef_months"] <= 12),
@@ -639,7 +798,7 @@ with tab_r:
                                                ("All rules passed", "Yes" if not bad else "No")]], columns=["Committee design", "Value"])
     summary = pd.DataFrame([("Credit", CREDIT), ("Date", date.today().strftime("%d %b %Y")), ("Group", group), ("Members", members),
                             ("Side", role), ("Persona", persona), ("Committee", st.session_state.get("j_no", 1)),
-                            ("Guess (₹ a month)", guess), ("Real monthly in-hand (₹)", round(q["inh"])),
+                            ("Joining month", start), ("Guess (₹ a month)", guess), ("Real monthly in-hand (₹)", round(q["inh"])),
                             ("Gap (₹ a month)", round(guess - q["inh"]) if guess else ""),
                             ("Left to spend and save (₹ a month)", round(left_m)),
                             ("Real budget gap (₹ a month)", round(real_rp["gap"])), ("Savings rate (%)", round(real_rp["savings_rate"])),
@@ -648,7 +807,7 @@ with tab_r:
     refl = pd.DataFrame({"Question": REFLECT, "Answer": answers})
     budget_x = bud_rp.copy()
     xbytes = to_xlsx({"Summary": summary, "Cash calendar": cal_df, "Reflections": refl, "Offer letter (joinee)": letter_j, "Take-home ladder": ladder,
-                      "Budget": budget_x, "Life events": events, "Scores": scores, "Committee design": design})
+                      "Budget": budget_x, "Budget health": health_sheet(real_rp["health"]), "Life events": events, "Scores": scores, "Committee design": design})
     def mark_submitted():
         if room and group:
             rd = room_data(room)
@@ -700,7 +859,7 @@ with tab_i:
                 st.caption(f"Live · refreshes every 10 seconds · {datetime.now().strftime('%H:%M:%S')}")
                 offers = pd.DataFrame([{"Committee": c, "Monthly in-hand": round(o["inh"]), "Fixed CTC": round(o["F"]), "Basic": o["B"],
                                         "Variable": o["V"], "Joining bonus": o["J"], "Clawback (months)": o["C"], "Relocation": o["R"],
-                                        "Retention": o["T"], "ESOPs": o["E"], "PF": o["pf"], "Published": o["time"].strftime("%H:%M")}
+                                        "Retention": o["T"], "ESOPs": o["E"], "PF": "Capped" if o["pf"] == "cap" else "Full", "Published": o["time"].strftime("%H:%M")}
                                        for c, o in sorted(rd["offers"].items())])
                 k1, k2, k3 = st.columns(3)
                 k1.metric("Offers published", len(rd["offers"]))
